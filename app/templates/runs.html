@@ -1,20 +1,25 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>Verlauf {% if job %}<a href="/runs" style="font-size:.9rem">(alle Jobs)</a>{% endif %}</h2>
-<table>
-  <thead><tr><th>Job</th><th>Start</th><th>Ende</th><th>Status</th><th>Kopiert</th><th>Gelöscht</th><th>Verschoben</th><th>Flags</th><th>Fehler</th></tr></thead>
-  <tbody>
-  {% for r in runs %}
-    <tr>
-      <td><a href="/runs?job={{ r.job_id }}">{{ r.name }}</a></td>
-      <td><a href="/runs/{{ r.id }}">{{ r.started }}</a></td>
-      <td>{{ r.finished or '' }}</td>
-      <td class="{{ r.status }}">{{ r.status }}</td>
-      <td>{{ r.copied }}</td><td>{{ r.deleted }}</td><td>{{ r.moved }}</td><td>{{ r.flags }}</td><td>{{ r.errors }}</td>
-    </tr>
+<div class="title-row">
+  <div><h1>Verlauf</h1><p class="subtitle">{% if job %}{{ runs[0].name if runs else 'Job' }} · <a href="/runs">Alle Jobs anzeigen</a>{% else %}Die letzten 200 Läufe aller Jobs.{% endif %}</p></div>
+</div>
+<div class="group scroll">
+  {% if runs %}
+  <table>
+    <thead><tr><th>Job</th><th>Start</th><th>Status</th><th class="num">Kopiert</th><th class="num">Gelöscht</th><th class="num">Verschoben</th><th class="num">Flags</th><th class="num">Fehler</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr>
+        <td><a href="/runs?job={{ r.job_id }}">{{ r.name }}</a></td>
+        <td><a href="/runs/{{ r.id }}">{{ r.started }}</a></td>
+        <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
+        <td class="num">{{ r.copied }}</td><td class="num">{{ r.deleted }}</td><td class="num">{{ r.moved }}</td><td class="num">{{ r.flags }}</td><td class="num">{{ r.errors }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
   {% else %}
-    <tr><td colspan="9">Noch keine Läufe.</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
+  <div class="empty">Noch keine Läufe.</div>
+  {% endif %}
+</div>
 {% endblock %}

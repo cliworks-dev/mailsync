@@ -1,12 +1,17 @@
 {% extends "base.html" %}
 {% block content %}
-<article style="max-width: 400px; margin: 3rem auto;">
-  <h2>Anmelden</h2>
-  {% if error %}<p class="fehler" role="alert">{{ error }}</p>{% endif %}
+<div style="max-width: 380px; margin: 4rem auto 0; text-align: center;">
+  <svg viewBox="0 0 24 24" width="64" height="64" fill="none" aria-hidden="true" style="margin-bottom: 1rem"><rect width="24" height="24" rx="6" fill="var(--accent)"/>
+    <path d="M6 9.5 12 13l6-3.5M6.5 7.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  <h1>Bei MailSync anmelden</h1>
+  <p class="subtitle" style="margin-bottom: 2rem">Postfächer migrieren und synchron halten.</p>
+  {% if error %}<div class="banner err" role="alert">{{ error }}</div>{% endif %}
   <form method="post" action="/login">
-    <label>Benutzer <input name="username" autocomplete="username" required autofocus></label>
-    <label>Passwort <input name="password" type="password" autocomplete="current-password" required></label>
-    <button type="submit">Anmelden</button>
+    <div class="group" style="text-align: left">
+      <div class="field"><label for="u">Benutzer</label><input id="u" name="username" autocomplete="username" required autofocus></div>
+      <div class="field"><label for="p">Passwort</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
+    </div>
+    <button type="submit" class="primary large">Anmelden</button>
   </form>
-</article>
+</div>
 {% endblock %}

@@ -1,12 +1,18 @@
 {% extends "base.html" %}
 {% block content %}
 {% if run %}
-<h2>{{ run.name }} – Lauf vom {{ run.started }}</h2>
-<p>Status: <strong class="{{ run.status }}">{{ run.status }}</strong> · Ende: {{ run.finished or '–' }} ·
-  kopiert {{ run.copied }} · gelöscht {{ run.deleted }} · verschoben {{ run.moved }} · Flags {{ run.flags }} · Fehler {{ run.errors }}</p>
-<pre>{{ run.log }}</pre>
-<a href="/runs?job={{ run.job_id }}">← Zurück</a>
+<div class="title-row">
+  <div><a href="/runs?job={{ run.job_id }}">‹ Verlauf</a><h1>{{ run.name }}</h1>
+    <p class="subtitle"><span class="pill {{ run.status }}">{{ run.status }}</span> &nbsp;{{ run.started }} – {{ run.finished or 'läuft' }}</p></div>
+</div>
+<div class="stats">
+  {% for v, l in [(run.copied, 'Kopiert'), (run.deleted, 'Gelöscht'), (run.moved, 'Verschoben'), (run.flags, 'Markierungen'), (run.errors, 'Fehler')] %}
+  <div class="stat"><b>{{ v }}</b><span>{{ l }}</span></div>
+  {% endfor %}
+</div>
+<p class="group-title">Protokoll</p>
+<div class="group"><pre>{{ run.log or '–' }}</pre></div>
 {% else %}
-<p>Lauf nicht gefunden.</p>
+<div class="empty">Lauf nicht gefunden. <a href="/runs">Zum Verlauf</a></div>
 {% endif %}
 {% endblock %}

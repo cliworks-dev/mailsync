@@ -1,41 +1,46 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>Jobs <a href="/jobs/0" role="button" class="outline" style="font-size:.9rem">+ Neuer Job</a></h2>
-<table>
-  <thead><tr><th>Name</th><th>Modus</th><th>A → B</th><th>Zeitplan</th><th>Letzter Lauf</th><th></th></tr></thead>
-  <tbody>
+<div class="title-row">
+  <div><h1>Jobs</h1><p class="subtitle">Migrationen und Synchronisationen zwischen deinen Postfächern.</p></div>
+  <a href="/jobs/0" class="btn primary">+ Job</a>
+</div>
+<div class="group">
   {% for j in jobs %}
-    <tr>
-      <td>{{ j.name }}{% if not j.enabled %} <small>(inaktiv)</small>{% endif %}</td>
-      <td>{{ MODES[j.mode] }}</td>
-      <td>{{ j.a_name }} {{ '↔' if j.mode == 'bidirectional' else '→' }} {{ j.b_name }}</td>
-      <td>
-        {% if j.schedule_type == 'interval' %}alle {{ j.schedule_value }} Min
-        {% elif j.schedule_type == 'cron' %}<code>{{ j.schedule_value }}</code>
-        {% else %}manuell{% endif %}
-        {% if next.get(j.id|string) %}<br><small>nächster: {{ next[j.id|string].strftime('%d.%m. %H:%M') }}</small>{% endif %}
-      </td>
-      <td>{% if j.last %}<a href="/runs?job={{ j.id }}" class="{{ j.last.split(' ')[0] }}">{{ j.last }}</a>{% else %}–{% endif %}</td>
-      <td>
-        <form method="post" action="/jobs/{{ j.id }}/run"><button>Jetzt ausführen</button></form>
-        <a href="/jobs/{{ j.id }}" role="button" class="outline">Bearbeiten</a>
-        {% if j.mode != 'migrate' %}
-        <form method="post" action="/jobs/{{ j.id }}/allow-deletes"
-              onsubmit="return confirm('Beim nächsten Lauf beliebig viele Löschungen erlauben?')">
-          <button class="secondary outline" {{ 'disabled' if j.allow_deletes_once }}>Löschungen einmalig erlauben</button></form>
-        {% endif %}
-        {% if j.mode == 'bidirectional' %}
-        <form method="post" action="/jobs/{{ j.id }}/reset"
-              onsubmit="return confirm('Sync-Status zurücksetzen? Der nächste Lauf führt beide Postfächer zusammen (ohne Löschungen).')">
-          <button class="secondary outline">Status zurücksetzen</button></form>
-        {% endif %}
-        <form method="post" action="/jobs/{{ j.id }}/delete" onsubmit="return confirm('Job löschen?')">
-          <button class="outline contrast">Löschen</button></form>
-      </td>
-    </tr>
+  {% set nxt = next.get(j.id|string) %}
+  <div class="row">
+    <div class="main">
+      <div class="name">{{ j.name }} {% if not j.enabled %}<span class="tag">pausiert</span>{% endif %}</div>
+      <div class="meta">
+        {{ j.a_name }} {{ '⇄' if j.mode == 'bidirectional' else '→' }} {{ j.b_name }} · {{ MODES[j.mode].split(' (')[0] }} ·
+        {% if j.schedule_type == 'interval' %}alle {{ j.schedule_value }} Min{% elif j.schedule_type == 'cron' %}<code>{{ j.schedule_value }}</code>{% else %}manuell{% endif %}
+        {% if nxt %} · nächster Lauf {{ nxt.strftime('%d.%m. %H:%M') }}{% endif %}
+      </div>
+    </div>
+    <div class="actions">
+      {% if j.last %}{% set st, _, when = j.last.partition(' · ') %}
+      <a href="/runs?job={{ j.id }}" class="pill {{ st }}" title="Letzter Lauf {{ when }}">{{ st }}</a>{% endif %}
+      <form method="post" action="/jobs/{{ j.id }}/run" class="inline"><button>▶ Ausführen</button></form>
+      <a href="/jobs/{{ j.id }}" class="btn">Bearbeiten</a>
+      <details class="menu">
+        <summary aria-label="Weitere Aktionen">…</summary>
+        <div class="popover">
+          <form method="get" action="/runs"><input type="hidden" name="job" value="{{ j.id }}"><button>Verlauf anzeigen</button></form>
+          {% if j.mode != 'migrate' %}
+          <form method="post" action="/jobs/{{ j.id }}/allow-deletes" onsubmit="return confirm('Beim nächsten Lauf beliebig viele Löschungen erlauben?')">
+            <button {{ 'disabled' if j.allow_deletes_once }}>{{ 'Löschungen erlaubt' if j.allow_deletes_once else 'Löschungen einmalig erlauben' }}</button></form>
+          {% endif %}
+          {% if j.mode == 'bidirectional' %}
+          <form method="post" action="/jobs/{{ j.id }}/reset" onsubmit="return confirm('Sync-Status zurücksetzen? Der nächste Lauf führt beide Postfächer zusammen, ohne zu löschen.')">
+            <button>Sync-Status zurücksetzen</button></form>
+          {% endif %}
+          <form method="post" action="/jobs/{{ j.id }}/delete" onsubmit="return confirm('Job „{{ j.name }}“ löschen?')">
+            <button class="danger">Job löschen</button></form>
+        </div>
+      </details>
+    </div>
+  </div>
   {% else %}
-    <tr><td colspan="6">Noch keine Jobs. Lege zuerst unter „Konten“ zwei Postfächer an.</td></tr>
+  <div class="empty">Noch keine Jobs.<br>Lege zuerst unter <a href="/accounts">Konten</a> zwei Postfächer an, dann <a href="/jobs/0">einen Job</a>.</div>
   {% endfor %}
-  </tbody>
-</table>
+</div>
 {% endblock %}

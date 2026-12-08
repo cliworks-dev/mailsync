@@ -1,42 +1,59 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>{{ 'Job bearbeiten' if job else 'Neuer Job' }}</h2>
+<div class="title-row">
+  <div><a href="/jobs">‹ Jobs</a><h1>{{ job.name if job else 'Neuer Job' }}</h1></div>
+</div>
 <form method="post" action="/jobs/{{ job.id if job else 0 }}">
-  <label>Name <input name="name" value="{{ job.name if job else '' }}" required></label>
-  <label>Modus
-    <select name="mode">
-      {% for k, l in MODES.items() %}<option value="{{ k }}" {{ 'selected' if job and job.mode == k }}>{{ l }}</option>{% endfor %}
-    </select>
-    <small>Migration kopiert nur fehlende Mails. Spiegeln macht B zur exakten Kopie von A (löscht auf B!).
-      Zwei-Wege-Sync überträgt neue, gelöschte, verschobene Mails und Markierungen in beide Richtungen.</small>
-  </label>
-  <div class="grid">
-    {% for side, label in [('account_a', 'Konto A (Quelle)'), ('account_b', 'Konto B (Ziel)')] %}
-    <label>{{ label }}
-      <select name="{{ side }}" required>
-        {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if job and job[side] == a.id }}>{{ a.name }}</option>{% endfor %}
-      </select>
+  <p class="group-title">Modus</p>
+  <div class="modes" role="radiogroup" aria-label="Modus">
+    {% for k, icon, title, text in [
+      ('migrate', '→', 'Migration', 'Kopiert fehlende Mails von A nach B. Löscht nie etwas.'),
+      ('mirror', '⇉', 'Spiegeln', 'B wird eine exakte Kopie von A, inklusive Löschungen auf B.'),
+      ('bidirectional', '⇄', 'Zwei-Wege-Sync', 'Neue, gelöschte und verschobene Mails in beide Richtungen.')] %}
+    <label class="mode">
+      <input type="radio" name="mode" value="{{ k }}" {{ 'checked' if (job and job.mode == k) or (not job and k == 'bidirectional') }}>
+      <span><b aria-hidden="true">{{ icon }}</b><strong>{{ title }}</strong><small>{{ text }}</small></span>
     </label>
     {% endfor %}
   </div>
-  <div class="grid">
-    <label>Nur diese Ordner <input name="include" value="{{ job.include if job else '' }}" placeholder="leer = alle, z. B. INBOX, Projekte/*">
-      <small>Kommagetrennte Muster (* und ?), Groß-/Kleinschreibung egal.</small></label>
-    <label>Ordner ausschließen <input name="exclude" value="{{ job.exclude if job else '' }}" placeholder="z. B. \Junk, \Trash, Archiv/*">
-      <small>Spezialordner: \Sent \Trash \Drafts \Junk \Archive</small></label>
+
+  <p class="group-title">Postfächer</p>
+  <div class="group">
+    <div class="field"><label for="name">Name</label><input id="name" name="name" value="{{ job.name if job else '' }}" placeholder="z. B. Firma ⇄ Privat" required></div>
+    {% for side, label in [('account_a', 'Konto A'), ('account_b', 'Konto B')] %}
+    <div class="field"><label for="{{ side }}">{{ label }}</label>
+      <select id="{{ side }}" name="{{ side }}" required>
+        {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if (job and job[side] == a.id) or (not job and side == 'account_b' and loop.index == 2) }}>{{ a.name }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endfor %}
   </div>
-  <div class="grid">
-    <label>Zeitplan
-      <select name="schedule_type">
-        {% for v, l in [('manual', 'Manuell'), ('interval', 'Intervall (Minuten)'), ('cron', 'Cron-Ausdruck')] %}
-        <option value="{{ v }}" {{ 'selected' if job and job.schedule_type == v }}>{{ l }}</option>
+  {% if accounts|length < 2 %}<p class="group-note">Du brauchst mindestens zwei <a href="/accounts">Konten</a>.</p>{% endif %}
+
+  <p class="group-title">Ordner</p>
+  <div class="group">
+    <div class="field stack"><label for="include">Nur diese Ordner</label>
+      <input id="include" name="include" value="{{ job.include if job else '' }}" placeholder="Alle Ordner (z. B. INBOX, Projekte/*)"></div>
+    <div class="field stack"><label for="exclude">Ausschließen</label>
+      <input id="exclude" name="exclude" value="{{ job.exclude if job else '' }}" placeholder="Keine (z. B. \Junk, \Trash, Archiv/*)"></div>
+  </div>
+  <p class="group-note">Kommagetrennte Muster mit * und ?. Spezialordner: \Sent \Trash \Drafts \Junk \Archive</p>
+
+  <p class="group-title">Zeitplan</p>
+  <div class="group">
+    <div class="field"><label for="schedule_type">Ausführen</label>
+      <select id="schedule_type" name="schedule_type">
+        {% for v, l in [('manual', 'Manuell'), ('interval', 'Im Intervall'), ('cron', 'Cron-Ausdruck')] %}
+        <option value="{{ v }}" {{ 'selected' if (job and job.schedule_type == v) or (not job and v == 'interval') }}>{{ l }}</option>
         {% endfor %}
       </select>
-    </label>
-    <label>Wert <input name="schedule_value" value="{{ job.schedule_value if job else '' }}" placeholder="z. B. 1 oder 0 3 * * *">
-      <small>Intervall: Minuten. Cron: Minute Stunde Tag Monat Wochentag.</small></label>
+    </div>
+    <div class="field"><label for="schedule_value">Wert</label>
+      <input id="schedule_value" name="schedule_value" value="{{ job.schedule_value if job else '1' }}" placeholder="Minuten oder z. B. 0 3 * * *"></div>
+    <div class="field"><label for="enabled">Aktiv</label>
+      <input type="checkbox" class="switch" id="enabled" name="enabled" {{ 'checked' if not job or job.enabled }}></div>
   </div>
-  <label><input type="checkbox" name="enabled" role="switch" {{ 'checked' if not job or job.enabled }}> Aktiv</label>
-  <button type="submit">Speichern</button>
+  <p class="group-note">Intervall in Minuten, für den Zwei-Wege-Sync z. B. 1. Cron: Minute Stunde Tag Monat Wochentag.</p>
+  <button type="submit" class="primary large">Speichern</button>
 </form>
 {% endblock %}

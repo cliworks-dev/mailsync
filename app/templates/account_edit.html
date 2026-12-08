@@ -1,24 +1,33 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>{{ 'Konto bearbeiten' if acc else 'Neues Konto' }}</h2>
-<form method="post" action="/accounts/{{ acc.id if acc else 0 }}">
-  <label>Anzeigename <input name="name" value="{{ acc.name if acc else '' }}" required></label>
-  <div class="grid">
-    <label>IMAP-Server <input name="host" value="{{ acc.host if acc else '' }}" placeholder="imap.example.com" required></label>
-    <label>Port <input name="port" type="number" value="{{ acc.port if acc else 993 }}" required></label>
-    <label>Verschlüsselung
-      <select name="security">
-        {% for v, l in [('ssl', 'SSL/TLS (993)'), ('starttls', 'STARTTLS (143)'), ('none', 'Keine (unsicher)')] %}
+<div class="title-row" style="max-width: 640px">
+  <div><a href="/accounts">‹ Konten</a><h1>{{ acc.name if acc else 'Neues Konto' }}</h1></div>
+</div>
+<form method="post" action="/accounts/{{ acc.id if acc else 0 }}" style="max-width: 640px">
+  <p class="group-title">Allgemein</p>
+  <div class="group">
+    <div class="field"><label for="name">Name</label><input id="name" name="name" value="{{ acc.name if acc else '' }}" placeholder="z. B. Firma" required></div>
+  </div>
+  <p class="group-title">Server</p>
+  <div class="group">
+    <div class="field"><label for="host">IMAP-Server</label><input id="host" name="host" value="{{ acc.host if acc else '' }}" placeholder="imap.example.com" required></div>
+    <div class="field"><label for="port">Port</label><input id="port" name="port" type="number" value="{{ acc.port if acc else 993 }}" required></div>
+    <div class="field"><label for="security">Verschlüsselung</label>
+      <select id="security" name="security">
+        {% for v, l in [('ssl', 'SSL/TLS'), ('starttls', 'STARTTLS'), ('none', 'Keine (unsicher)')] %}
         <option value="{{ v }}" {{ 'selected' if acc and acc.security == v }}>{{ l }}</option>
         {% endfor %}
       </select>
-    </label>
+    </div>
   </div>
-  <label>Benutzername <input name="username" value="{{ acc.username if acc else '' }}" autocomplete="off" required></label>
-  <label>Passwort / App-Passwort
-    <input name="password" type="password" autocomplete="new-password" {{ '' if acc else 'required' }}
-           placeholder="{{ 'leer lassen = unverändert' if acc else '' }}">
-  </label>
-  <button type="submit">Speichern</button>
+  <p class="group-title">Anmeldung</p>
+  <div class="group">
+    <div class="field"><label for="username">Benutzer</label><input id="username" name="username" value="{{ acc.username if acc else '' }}" autocomplete="off" placeholder="name@example.com" required></div>
+    <div class="field"><label for="password">Passwort</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" {{ '' if acc else 'required' }}
+             placeholder="{{ 'unverändert' if acc else 'Passwort oder App-Passwort' }}"></div>
+  </div>
+  <p class="group-note">Bei Gmail, Outlook und iCloud ein App-Passwort verwenden. Passwörter werden verschlüsselt gespeichert.</p>
+  <button type="submit" class="primary large">Speichern</button>
 </form>
 {% endblock %}

@@ -1,24 +1,30 @@
 {% extends "base.html" %}
 {% block content %}
-<h2>Konten <a href="/accounts/0" role="button" class="outline" style="font-size:.9rem">+ Neues Konto</a></h2>
-<table>
-  <thead><tr><th>Name</th><th>Server</th><th>Benutzer</th><th></th></tr></thead>
-  <tbody>
+<div class="title-row">
+  <div><h1>Konten</h1><p class="subtitle">IMAP-Postfächer, die in Jobs verwendet werden.</p></div>
+  <a href="/accounts/0" class="btn primary">+ Konto</a>
+</div>
+<div class="group">
   {% for a in accounts %}
-    <tr>
-      <td>{{ a.name }}</td>
-      <td>{{ a.host }}:{{ a.port }} ({{ a.security }})</td>
-      <td>{{ a.username }}</td>
-      <td>
-        <form method="post" action="/accounts/{{ a.id }}/test"><button class="secondary">Testen</button></form>
-        <a href="/accounts/{{ a.id }}" role="button" class="outline">Bearbeiten</a>
-        <form method="post" action="/accounts/{{ a.id }}/delete" onsubmit="return confirm('Konto löschen?')">
-          <button class="outline contrast">Löschen</button></form>
-      </td>
-    </tr>
+  <div class="row">
+    <div class="main">
+      <div class="name">{{ a.name }}</div>
+      <div class="meta">{{ a.username }} · {{ a.host }}:{{ a.port }} <span class="tag">{{ {'ssl': 'SSL/TLS', 'starttls': 'STARTTLS', 'none': 'unverschlüsselt'}[a.security] }}</span></div>
+    </div>
+    <div class="actions">
+      <form method="post" action="/accounts/{{ a.id }}/test" class="inline"><button>Testen</button></form>
+      <a href="/accounts/{{ a.id }}" class="btn">Bearbeiten</a>
+      <details class="menu">
+        <summary aria-label="Weitere Aktionen">…</summary>
+        <div class="popover">
+          <form method="post" action="/accounts/{{ a.id }}/delete" onsubmit="return confirm('Konto „{{ a.name }}“ löschen?')">
+            <button class="danger">Konto löschen</button></form>
+        </div>
+      </details>
+    </div>
+  </div>
   {% else %}
-    <tr><td colspan="4">Noch keine Konten angelegt.</td></tr>
+  <div class="empty">Noch keine Konten.<br><a href="/accounts/0">Erstes Postfach hinzufügen</a></div>
   {% endfor %}
-  </tbody>
-</table>
+</div>
 {% endblock %}
