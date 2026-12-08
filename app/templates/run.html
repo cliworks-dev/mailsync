@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+{% if run %}
+<h2>{{ run.name }} – Lauf vom {{ run.started }}</h2>
+<p>Status: <strong class="{{ run.status }}">{{ run.status }}</strong> · Ende: {{ run.finished or '–' }} ·
+  kopiert {{ run.copied }} · gelöscht {{ run.deleted }} · verschoben {{ run.moved }} · Flags {{ run.flags }} · Fehler {{ run.errors }}</p>
+<pre>{{ run.log }}</pre>
+<a href="/runs?job={{ run.job_id }}">← Zurück</a>
+{% else %}
+<p>Lauf nicht gefunden.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,99 @@
+﻿import os
+import sqlite3
+
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+DB_PATH = os.path.join(DATA_DIR, "mailsync.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,
+    security TEXT NOT NULL, username TEXT NOT NULL, password_enc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, mode TEXT NOT NULL,
+    account_a INTEGER NOT NULL REFERENCES accounts(id), account_b INTEGER NOT NULL REFERENCES accounts(id),
+    include TEXT NOT NULL DEFAULT '', exclude TEXT NOT NULL DEFAULT '',
+    schedule_type TEXT NOT NULL DEFAULT 'manual', schedule_value TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1, allow_deletes_once INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,
+    copied INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, moved INTEGER DEFAULT 0,
+    flags INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, log TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS sync_state (
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, key TEXT NOT NULL,
+    folder TEXT NOT NULL, flags TEXT NOT NULL, PRIMARY KEY (job_id, key));
+CREATE TABLE IF NOT EXISTS sync_folders (
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, folder TEXT NOT NULL,
+    PRIMARY KEY (job_id, folder));
+CREATE TABLE IF NOT EXISTS uid_cache (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, folder TEXT NOT NULL,
+    uidvalidity INTEGER NOT NULL, uid INTEGER NOT NULL, key TEXT NOT NULL,
+    PRIMARY KEY (account_id, folder, uid));
+CREATE INDEX IF NOT EXISTS runs_job ON runs(job_id, id);
+"""
+
+
+def connect():
+    c = sqlite3.connect(DB_PATH, timeout=30)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys = ON")
+    return c
+
+
+def init():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with connect() as c:
+        c.execute("PRAGMA journal_mode = WAL")
+        c.executescript(SCHEMA)
+
+
+def rows(sql, *args):
+    with connect() as c:
+        return c.execute(sql, args).fetchall()
+
+
+def one(sql, *args):
+    with connect() as c:
+        return c.execute(sql, args).fetchone()
+
+
+def run(sql, *args):
+    with connect() as c:
+        return c.execute(sql, args).lastrowid
+
+
+# --- UID cache: (account, folder, uidvalidity) -> {uid: message key} ---
+
+def cache_load(account_id, folder, uidvalidity):
+    with connect() as c:
+        c.execute("DELETE FROM uid_cache WHERE account_id=? AND folder=? AND uidvalidity<>?",
+                  (account_id, folder, uidvalidity))
+        rows = c.execute("SELECT uid, key FROM uid_cache WHERE account_id=? AND folder=?",
+                         (account_id, folder)).fetchall()
+    return {r["uid"]: r["key"] for r in rows}
+
+
+def cache_update(account_id, folder, uidvalidity, added, removed):
+    with connect() as c:
+        c.executemany("INSERT OR REPLACE INTO uid_cache VALUES (?,?,?,?,?)",
+                      [(account_id, folder, uidvalidity, u, k) for u, k in added.items()])
+        c.executemany("DELETE FROM uid_cache WHERE account_id=? AND folder=? AND uid=?",
+                      [(account_id, folder, u) for u in removed])
+
+
+# --- bidirectional state: what both sides looked like after the last run ---
+
+def state_load(job_id):
+    state = {r["key"]: (r["folder"], frozenset(r["flags"].split()))
+             for r in rows("SELECT key, folder, flags FROM sync_state WHERE job_id=?", job_id)}
+    folders = {r["folder"] for r in rows("SELECT folder FROM sync_folders WHERE job_id=?", job_id)}
+    return state, folders
+
+
+def state_save(job_id, state, folders):
+    with connect() as c:
+        c.execute("DELETE FROM sync_state WHERE job_id=?", (job_id,))
+        c.execute("DELETE FROM sync_folders WHERE job_id=?", (job_id,))
+        c.executemany("INSERT INTO sync_state VALUES (?,?,?,?)",
+                      [(job_id, k, f, " ".join(sorted(fl))) for k, (f, fl) in state.items()])
+        c.executemany("INSERT INTO sync_folders VALUES (?,?)", [(job_id, f) for f in folders])

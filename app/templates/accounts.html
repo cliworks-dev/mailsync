@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Konten <a href="/accounts/0" role="button" class="outline" style="font-size:.9rem">+ Neues Konto</a></h2>
+<table>
+  <thead><tr><th>Name</th><th>Server</th><th>Benutzer</th><th></th></tr></thead>
+  <tbody>
+  {% for a in accounts %}
+    <tr>
+      <td>{{ a.name }}</td>
+      <td>{{ a.host }}:{{ a.port }} ({{ a.security }})</td>
+      <td>{{ a.username }}</td>
+      <td>
+        <form method="post" action="/accounts/{{ a.id }}/test"><button class="secondary">Testen</button></form>
+        <a href="/accounts/{{ a.id }}" role="button" class="outline">Bearbeiten</a>
+        <form method="post" action="/accounts/{{ a.id }}/delete" onsubmit="return confirm('Konto löschen?')">
+          <button class="outline contrast">Löschen</button></form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4">Noch keine Konten angelegt.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

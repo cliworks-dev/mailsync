@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Jobs <a href="/jobs/0" role="button" class="outline" style="font-size:.9rem">+ Neuer Job</a></h2>
+<table>
+  <thead><tr><th>Name</th><th>Modus</th><th>A → B</th><th>Zeitplan</th><th>Letzter Lauf</th><th></th></tr></thead>
+  <tbody>
+  {% for j in jobs %}
+    <tr>
+      <td>{{ j.name }}{% if not j.enabled %} <small>(inaktiv)</small>{% endif %}</td>
+      <td>{{ MODES[j.mode] }}</td>
+      <td>{{ j.a_name }} {{ '↔' if j.mode == 'bidirectional' else '→' }} {{ j.b_name }}</td>
+      <td>
+        {% if j.schedule_type == 'interval' %}alle {{ j.schedule_value }} Min
+        {% elif j.schedule_type == 'cron' %}<code>{{ j.schedule_value }}</code>
+        {% else %}manuell{% endif %}
+        {% if next.get(j.id|string) %}<br><small>nächster: {{ next[j.id|string].strftime('%d.%m. %H:%M') }}</small>{% endif %}
+      </td>
+      <td>{% if j.last %}<a href="/runs?job={{ j.id }}" class="{{ j.last.split(' ')[0] }}">{{ j.last }}</a>{% else %}–{% endif %}</td>
+      <td>
+        <form method="post" action="/jobs/{{ j.id }}/run"><button>Jetzt ausführen</button></form>
+        <a href="/jobs/{{ j.id }}" role="button" class="outline">Bearbeiten</a>
+        {% if j.mode != 'migrate' %}
+        <form method="post" action="/jobs/{{ j.id }}/allow-deletes"
+              onsubmit="return confirm('Beim nächsten Lauf beliebig viele Löschungen erlauben?')">
+          <button class="secondary outline" {{ 'disabled' if j.allow_deletes_once }}>Löschungen einmalig erlauben</button></form>
+        {% endif %}
+        {% if j.mode == 'bidirectional' %}
+        <form method="post" action="/jobs/{{ j.id }}/reset"
+              onsubmit="return confirm('Sync-Status zurücksetzen? Der nächste Lauf führt beide Postfächer zusammen (ohne Löschungen).')">
+          <button class="secondary outline">Status zurücksetzen</button></form>
+        {% endif %}
+        <form method="post" action="/jobs/{{ j.id }}/delete" onsubmit="return confirm('Job löschen?')">
+          <button class="outline contrast">Löschen</button></form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6">Noch keine Jobs. Lege zuerst unter „Konten“ zwei Postfächer an.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

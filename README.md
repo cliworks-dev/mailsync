@@ -1,0 +1,54 @@
+# MailSync
+
+Web-App zum Migrieren und Synchronisieren von IMAP-Postfächern, mit Jobs, die nach Zeitplan laufen.
+
+## Modi
+| Modus | Verhalten |
+|---|---|
+| **Migration** (A → B) | Kopiert fehlende Mails samt Markierungen und Datum. Löscht nie etwas. Mehrfach ausführbar, ohne Duplikate. |
+| **Spiegeln** (A → B) | B wird eine exakte Kopie von A: kopieren, verschieben, Markierungen und **Löschen auf B**. |
+| **Zwei-Wege-Sync** (A ↔ B) | Neue, gelöschte und verschobene Mails sowie Markierungen (gelesen, beantwortet, markiert, Entwurf) werden in beide Richtungen übertragen, egal auf welcher Seite die Änderung passiert. Auch Ordner werden angelegt und gelöscht. |
+
+Mails werden über ihre `Message-ID` zugeordnet. Spezialordner (Gesendet, Papierkorb, Entwürfe, Spam, Archiv) werden über SPECIAL-USE bzw. über ihren Namen aufeinander abgebildet, also z. B. `Sent` ↔ `Gesendete Elemente`.
+
+**Schutz vor Datenverlust:** Würde ein Lauf mehr als 50 % (und mehr als 20) der Mails löschen, bricht er ab und hat den Status „blockiert“. Das kann z. B. passieren, wenn ein Server leer antwortet oder ein falsches Konto eingetragen ist. Wenn die Löschung gewollt ist, „Löschungen einmalig erlauben“ klicken. Schlägt eine Aktion fehl, wird sie im nächsten Lauf wiederholt und nie als Löschung gewertet.
+
+Beim ersten Zwei-Wege-Lauf werden beide Postfächer zusammengeführt, dabei wird nichts gelöscht. Gibt es einen Konflikt (dieselbe Mail ist auf beiden Seiten in verschiedenen Ordnern), gewinnt A.
+
+## Start
+```bash
+cp .env.example .env    # ADMIN_PASSWORD setzen
+docker compose up -d --build
+```
+Dann http://localhost:8000 öffnen und als `admin` anmelden.
+
+1. Unter **Konten** beide Postfächer anlegen (IMAP-Server, Port, SSL/STARTTLS, Benutzer, Passwort bzw. App-Passwort bei Gmail/Outlook) und „Testen“ klicken.
+2. Unter **Jobs** einen Job anlegen. Zeitplan: manuell, alle N Minuten (für Zwei-Wege-Sync z. B. `1`) oder ein Cron-Ausdruck (`0 3 * * *` = täglich um 3 Uhr).
+3. Unter **Verlauf** sieht man jeden Lauf mit Zählern und Log.
+
+Ordnerfilter: kommagetrennte Muster, z. B. `INBOX, Projekte/*` oder Ausschlüsse wie `\Junk, \Trash`.
+
+## Konfiguration (Umgebungsvariablen)
+| Variable | Bedeutung |
+|---|---|
+| `ADMIN_PASSWORD` | Pflicht. Passwort für die Weboberfläche. |
+| `ADMIN_USER` | Benutzername, Standard `admin`. |
+| `SECRET_KEY` | Verschlüsselt die gespeicherten IMAP-Passwörter und signiert die Session. Ohne Angabe wird `/data/secret.key` erzeugt. **Nicht verlieren**, sonst müssen alle Passwörter neu eingegeben werden. |
+| `HTTPS_ONLY` | `1`, wenn die App nur über HTTPS (Reverse Proxy) erreichbar ist. Das Session-Cookie wird dann nur über HTTPS gesendet. |
+
+Alle Daten liegen im Volume `/data` (SQLite).
+
+Die App gehört hinter einen Reverse Proxy mit HTTPS, wenn sie nicht nur im LAN erreichbar ist. Bitte nur einen Container bzw. Worker betreiben, weil der Scheduler im Webprozess läuft.
+
+## Entwicklung
+```bash
+pip install -r requirements.txt pytest
+python -m pytest tests                                          # Sync-Engine gegen einen IMAP-Fake
+DATA_DIR=./data ADMIN_PASSWORD=pw uvicorn app.main:app --reload
+```
+
+## Grenzen
+- Nur IMAP mit Passwort bzw. App-Passwort, kein OAuth2.
+- Polling statt IMAP IDLE: Änderungen kommen mit dem Job-Intervall an.
+- Mails mit doppelter Message-ID werden nur einmal synchronisiert.
+- Andere Keywords (z. B. `$Forwarded`, Labels) werden nicht synchronisiert.

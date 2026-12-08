@@ -1,0 +1,20 @@
+services:
+  mailsync:
+    build: .
+    container_name: mailsync
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - mailsync-data:/data
+    environment:
+      ADMIN_USER: admin
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD in .env setzen}
+      # Verschlüsselt die gespeicherten IMAP-Passwörter. Ohne Angabe wird /data/secret.key erzeugt.
+      SECRET_KEY: ${SECRET_KEY:-}
+      # Auf 1 setzen, wenn die App nur über HTTPS (Reverse Proxy) erreichbar ist
+      HTTPS_ONLY: ${HTTPS_ONLY:-0}
+      TZ: Europe/Berlin
+
+volumes:
+  mailsync-data:

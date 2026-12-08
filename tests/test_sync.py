@@ -1,0 +1,216 @@
+"""Sync engine checks against an in-memory IMAP fake. Run: python -m pytest tests  (or python tests/test_sync.py)"""
+import os
+import sys
+import tempfile
+
+os.environ["DATA_DIR"] = tempfile.mkdtemp()
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from app import db, sync  # noqa: E402
+from app.imap import message_key  # noqa: E402
+
+db.init()
+
+
+class FakeMailbox:
+    def __init__(self, folders, delim="/", specials=None):
+        self.delim, self.specials = delim, specials or {}
+        self.f = {name: {} for name in folders}
+        self.next_uid = 1
+
+    # test helpers
+    def add(self, folder, mid, flags=()):
+        raw = f"Message-ID: <{mid}>\r\nSubject: {mid}\r\n\r\nbody".encode()
+        self.f[folder][self.next_uid] = [raw, frozenset(flags)]
+        self.next_uid += 1
+
+    def where(self, mid):
+        return {(name, frozenset(m[1])) for name, msgs in self.f.items() for m in msgs.values()
+                if f"<{mid}>".encode() in m[0]}
+
+    def uid_of(self, folder, mid):
+        return next(u for u, m in self.f[folder].items() if f"<{mid}>".encode() in m[0])
+
+    # Mailbox interface
+    def list_folders(self):
+        return [(n, self.delim, {self.specials[n].lower()} if n in self.specials else set()) for n in self.f]
+
+    def create_folder(self, name):
+        self.f.setdefault(name, {})
+
+    def delete_folder(self, name):
+        del self.f[name]
+
+    def get_uidvalidity(self, folder):
+        return 1
+
+    def fetch_flags(self, folder):
+        return {u: m[1] for u, m in self.f[folder].items()}
+
+    def fetch_keys(self, folder, uids):
+        return {u: message_key(self.f[folder][u][0].split(b"\r\n\r\n")[0], "1") for u in uids}
+
+    def fetch_raw(self, folder, uid):
+        raw, flags = self.f[folder][uid]
+        return raw, flags, None
+
+    def append(self, folder, raw, flags, date):
+        self.f[folder][self.next_uid] = [raw, frozenset(flags)]
+        self.next_uid += 1
+
+    def delete(self, folder, uids):
+        for u in uids:
+            del self.f[folder][u]
+
+    def move(self, folder, uids, dest):
+        for u in uids:
+            self.f[dest][self.next_uid] = self.f[folder].pop(u)
+            self.next_uid += 1
+
+    def set_flags(self, folder, uid, add, remove):
+        m = self.f[folder][uid]
+        m[1] = (m[1] | add) - remove
+
+
+_ids = iter(range(1, 10_000))
+
+
+def new_job(mode, **kw):
+    # unique account ids per job so the UID caches of different tests never mix
+    a, b = next(_ids), next(_ids)
+    for acc in (a, b):
+        db.run("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", acc, "x", "h", 993, "ssl", "u", "p")
+    jid = db.run("INSERT INTO jobs (name, mode, account_a, account_b) VALUES (?,?,?,?)", "t", mode, a, b)
+    job = dict(db.one("SELECT * FROM jobs WHERE id=?", jid))
+    job.update(kw)
+    return job
+
+
+def sync_run(job, a, b):
+    return sync.run(job, a, b, lambda m: None)
+
+
+def test_bidirectional():
+    a = FakeMailbox(["INBOX", "Sent", "Work"], specials={"Sent": r"\Sent"})
+    b = FakeMailbox(["INBOX", "Gesendete Elemente"])  # no SPECIAL-USE -> guessed by name
+    a.add("INBOX", "m1")
+    a.add("Sent", "m2", [r"\Seen"])
+    b.add("INBOX", "m3")
+    job = new_job("bidirectional")
+
+    # first run: union, folder created, special folders mapped
+    sync_run(job, a, b)
+    assert b.where("m1") == {("INBOX", frozenset())}
+    assert b.where("m2") == {("Gesendete Elemente", frozenset({r"\Seen"}))}
+    assert a.where("m3") == {("INBOX", frozenset())}
+    assert "Work" in b.f
+    assert sync_run(job, a, b) == {}  # stable: nothing to do
+
+    # delete on B -> deleted on A; move on A -> moved on B; flag on B -> flag on A
+    b.delete("INBOX", [b.uid_of("INBOX", "m3")])
+    a.move("INBOX", [a.uid_of("INBOX", "m1")], "Work")
+    b.set_flags("Gesendete Elemente", b.uid_of("Gesendete Elemente", "m2"), {r"\Flagged"}, set())
+    sync_run(job, a, b)
+    assert a.where("m3") == set()
+    assert b.where("m1") == {("Work", frozenset())}
+    assert a.where("m2") == {("Sent", frozenset({r"\Seen", r"\Flagged"}))}
+
+    # move + flag on B in the same run -> both arrive on A (flags one run later)
+    b.move("Work", [b.uid_of("Work", "m1")], "INBOX")
+    b.set_flags("INBOX", b.uid_of("INBOX", "m1"), {r"\Seen"}, set())
+    sync_run(job, a, b)
+    sync_run(job, a, b)
+    assert a.where("m1") == {("INBOX", frozenset({r"\Seen"}))}
+    assert b.where("m1") == {("INBOX", frozenset({r"\Seen"}))}
+
+    # new mail on B -> copied to A; unseen on A -> unseen on B
+    b.add("INBOX", "m4")
+    a.set_flags("Sent", a.uid_of("Sent", "m2"), set(), {r"\Seen"})
+    sync_run(job, a, b)
+    assert a.where("m4") == {("INBOX", frozenset())}
+    assert b.where("m2") == {("Gesendete Elemente", frozenset({r"\Flagged"}))}
+
+    # folder deleted on A (after mails moved out) -> folder deleted on B too
+    a.add("Work", "m5")
+    sync_run(job, a, b)
+    a.move("Work", [a.uid_of("Work", "m5")], "INBOX")
+    a.delete_folder("Work")
+    sync_run(job, a, b)
+    assert "Work" not in b.f and b.where("m5") == {("INBOX", frozenset())}
+    sync_run(job, a, b)
+    assert "Work" not in a.f  # not recreated
+
+
+def test_safety_guard():
+    a, b = FakeMailbox(["INBOX"]), FakeMailbox(["INBOX"])
+    for i in range(30):
+        a.add("INBOX", f"s{i}")
+    job = new_job("bidirectional")
+    sync_run(job, a, b)
+    b.f["INBOX"].clear()  # e.g. broken server / wrong account
+    try:
+        sync_run(job, a, b)
+        raise AssertionError("expected SafetyError")
+    except sync.SafetyError:
+        pass
+    assert len(a.f["INBOX"]) == 30
+    job["allow_deletes_once"] = 1
+    sync_run(job, a, b)
+    assert len(a.f["INBOX"]) == 0
+
+
+def test_migrate_and_mirror():
+    a = FakeMailbox(["INBOX", "INBOX.Archiv"], delim=".")
+    b = FakeMailbox(["INBOX"])
+    a.add("INBOX", "m1", [r"\Seen"])
+    a.add("INBOX.Archiv", "m2")
+    b.add("INBOX", "extra")
+    sync_run(new_job("migrate"), a, b)
+    assert b.where("m1") == {("INBOX", frozenset({r"\Seen"}))}
+    assert b.where("m2") == {("Archiv", frozenset())}  # INBOX. namespace prefix mapped away
+    assert b.where("extra")  # migrate never deletes
+    sync_run(new_job("migrate"), a, b)
+    assert len(b.f["INBOX"]) == 2  # no duplicates
+
+    a.set_flags("INBOX", a.uid_of("INBOX", "m1"), {r"\Flagged"}, set())
+    sync_run(new_job("mirror"), a, b)
+    assert b.where("extra") == set()
+    assert b.where("m1") == {("INBOX", frozenset({r"\Seen", r"\Flagged"}))}
+
+
+def test_failed_copy_is_not_treated_as_delete():
+    a, b = FakeMailbox(["INBOX"]), FakeMailbox(["INBOX"])
+    a.add("INBOX", "m1")
+    job = new_job("bidirectional")
+    b.append = lambda *x: (_ for _ in ()).throw(OSError("boom"))
+    assert sync_run(job, a, b)["errors"] == 1
+    del b.append
+    sync_run(job, a, b)
+    assert a.where("m1") and b.where("m1")
+
+
+def test_imap_parsing():
+    from app import imap
+    assert imap.decode_mutf7("Entw&APw-rfe") == "Entwürfe" and imap.decode_mutf7("A&-B") == "A&B"
+    mb = imap.Mailbox.__new__(imap.Mailbox)
+    mb.c = type("C", (), {"list": lambda self: ("OK", [
+        b'(\\HasNoChildren \\Sent) "/" "Gesendete Elemente"',
+        b'(\\Noselect \\HasChildren) "/" "[Gmail]"',
+        (b'(\\HasNoChildren) "." {9}', b'INBOX.a"b'),
+        b'(\\HasNoChildren) NIL INBOX'])})()
+    assert mb.list_folders() == [("Gesendete Elemente", "/", {"\\hasnochildren", "\\sent"}),
+                                 ('INBOX.a"b', ".", {"\\hasnochildren"}), ("INBOX", None, {"\\hasnochildren"})]
+    data = [(b'1 (UID 7 RFC822.SIZE 99 BODY[HEADER.FIELDS (MESSAGE-ID)] {20}', b"Message-ID: <x@y>\r\n\r\n"), b")",
+            (b'2 (RFC822.SIZE 5 BODY[HEADER.FIELDS (MESSAGE-ID)] {4}', b"\r\n\r\n"), b" UID 9)",
+            b'3 (UID 11 FLAGS (\\Seen \\Recent $Junk))']
+    items = imap._items(data)
+    assert [(b"UID 9" in m, lit) for m, lit in items][1] == (True, b"\r\n\r\n")
+    assert imap._flags(items[2][0]) == {"\\Seen"}
+    assert imap.message_key(items[0][1], "99") == "<x@y>"
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ 'Job bearbeiten' if job else 'Neuer Job' }}</h2>
+<form method="post" action="/jobs/{{ job.id if job else 0 }}">
+  <label>Name <input name="name" value="{{ job.name if job else '' }}" required></label>
+  <label>Modus
+    <select name="mode">
+      {% for k, l in MODES.items() %}<option value="{{ k }}" {{ 'selected' if job and job.mode == k }}>{{ l }}</option>{% endfor %}
+    </select>
+    <small>Migration kopiert nur fehlende Mails. Spiegeln macht B zur exakten Kopie von A (löscht auf B!).
+      Zwei-Wege-Sync überträgt neue, gelöschte, verschobene Mails und Markierungen in beide Richtungen.</small>
+  </label>
+  <div class="grid">
+    {% for side, label in [('account_a', 'Konto A (Quelle)'), ('account_b', 'Konto B (Ziel)')] %}
+    <label>{{ label }}
+      <select name="{{ side }}" required>
+        {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if job and job[side] == a.id }}>{{ a.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+  </div>
+  <div class="grid">
+    <label>Nur diese Ordner <input name="include" value="{{ job.include if job else '' }}" placeholder="leer = alle, z. B. INBOX, Projekte/*">
+      <small>Kommagetrennte Muster (* und ?), Groß-/Kleinschreibung egal.</small></label>
+    <label>Ordner ausschließen <input name="exclude" value="{{ job.exclude if job else '' }}" placeholder="z. B. \Junk, \Trash, Archiv/*">
+      <small>Spezialordner: \Sent \Trash \Drafts \Junk \Archive</small></label>
+  </div>
+  <div class="grid">
+    <label>Zeitplan
+      <select name="schedule_type">
+        {% for v, l in [('manual', 'Manuell'), ('interval', 'Intervall (Minuten)'), ('cron', 'Cron-Ausdruck')] %}
+        <option value="{{ v }}" {{ 'selected' if job and job.schedule_type == v }}>{{ l }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Wert <input name="schedule_value" value="{{ job.schedule_value if job else '' }}" placeholder="z. B. 1 oder 0 3 * * *">
+      <small>Intervall: Minuten. Cron: Minute Stunde Tag Monat Wochentag.</small></label>
+  </div>
+  <label><input type="checkbox" name="enabled" role="switch" {{ 'checked' if not job or job.enabled }}> Aktiv</label>
+  <button type="submit">Speichern</button>
+</form>
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ 'Konto bearbeiten' if acc else 'Neues Konto' }}</h2>
+<form method="post" action="/accounts/{{ acc.id if acc else 0 }}">
+  <label>Anzeigename <input name="name" value="{{ acc.name if acc else '' }}" required></label>
+  <div class="grid">
+    <label>IMAP-Server <input name="host" value="{{ acc.host if acc else '' }}" placeholder="imap.example.com" required></label>
+    <label>Port <input name="port" type="number" value="{{ acc.port if acc else 993 }}" required></label>
+    <label>Verschlüsselung
+      <select name="security">
+        {% for v, l in [('ssl', 'SSL/TLS (993)'), ('starttls', 'STARTTLS (143)'), ('none', 'Keine (unsicher)')] %}
+        <option value="{{ v }}" {{ 'selected' if acc and acc.security == v }}>{{ l }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <label>Benutzername <input name="username" value="{{ acc.username if acc else '' }}" autocomplete="off" required></label>
+  <label>Passwort / App-Passwort
+    <input name="password" type="password" autocomplete="new-password" {{ '' if acc else 'required' }}
+           placeholder="{{ 'leer lassen = unverändert' if acc else '' }}">
+  </label>
+  <button type="submit">Speichern</button>
+</form>
+{% endblock %}

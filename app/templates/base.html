@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MailSync</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <style>
+    td form, td a[role=button] { display: inline; margin: 0; }
+    td button, td a[role=button] { padding: .2rem .6rem; font-size: .85rem; margin: 0 .2rem .2rem 0; width: auto; }
+    .ok { color: #2a8a3e } .warnung, .blockiert { color: #c77c02 } .fehler, .abgebrochen { color: #c62828 }
+    pre { white-space: pre-wrap; font-size: .8rem; }
+  </style>
+</head>
+<body>
+<header class="container">
+  <nav>
+    <ul><li><strong>MailSync</strong></li></ul>
+    {% if request.session.get('user') %}
+    <ul>
+      <li><a href="/jobs">Jobs</a></li>
+      <li><a href="/accounts">Konten</a></li>
+      <li><a href="/runs">Verlauf</a></li>
+      <li><a href="/logout">Abmelden</a></li>
+    </ul>
+    {% endif %}
+  </nav>
+</header>
+<main class="container">
+  {% if msg %}<article class="ok" role="status">{{ msg }}</article>{% endif %}
+  {% if err %}<article class="fehler" role="alert">{{ err }}</article>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>
