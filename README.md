@@ -26,7 +26,9 @@ Dann http://localhost:8000 öffnen und als `admin` anmelden.
 2. Unter **Jobs** einen Job anlegen. Zeitplan: manuell, alle N Minuten (für Zwei-Wege-Sync z. B. `1`) oder ein Cron-Ausdruck (`0 3 * * *` = täglich um 3 Uhr).
 3. Unter **Verlauf** sieht man jeden Lauf mit Zählern und Log.
 
-Ordnerfilter: kommagetrennte Muster, z. B. `INBOX, Projekte/*` oder Ausschlüsse wie `\Junk, \Trash`.
+Ordnerfilter: kommagetrennte Muster, z. B. `INBOX, Projekte/*` oder Ausschlüsse wie `\Junk, \Trash`. Ein Muster, das auf den Ordnernamen einer Seite passt, gilt für beide Seiten (`Sent*` schließt also auch `Gesendete Elemente` aus).
+
+Wird bei einem Konto Server, Port oder Benutzer geändert, wird der Sync-Status aller Jobs mit diesem Konto zurückgesetzt. Der nächste Lauf führt dann wieder zusammen, statt zu löschen.
 
 ## Konfiguration (Umgebungsvariablen)
 | Variable | Bedeutung |
@@ -52,3 +54,5 @@ DATA_DIR=./data ADMIN_PASSWORD=pw uvicorn app.main:app --reload
 - Polling statt IMAP IDLE: Änderungen kommen mit dem Job-Intervall an.
 - Mails mit doppelter Message-ID werden nur einmal synchronisiert.
 - Andere Keywords (z. B. `$Forwarded`, Labels) werden nicht synchronisiert.
+- Gmail: „Markiert“ und „Wichtig“ werden übersprungen. Sie zeigen nur Mails an, die schon in anderen Ordnern liegen. „Alle Nachrichten“ bekommt nur Mails, die in keinem anderen Ordner liegen, also archivierte Mails.
+- Ordner, deren Name das Trennzeichen der anderen Seite enthält (z. B. `Müller u. Co` mit Trennzeichen `.`), werden übersprungen und im Log vermerkt. Sonst würden auf der anderen Seite Unterordner daraus.

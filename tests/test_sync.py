@@ -189,6 +189,52 @@ def test_failed_copy_is_not_treated_as_delete():
     assert a.where("m1") and b.where("m1")
 
 
+def test_exclude_by_one_sides_name_applies_to_both():
+    a = FakeMailbox(["INBOX", "Sent"], specials={"Sent": r"\Sent"})
+    b = FakeMailbox(["INBOX", "Gesendete Elemente"], specials={"Gesendete Elemente": r"\Sent"})
+    a.add("Sent", "m1")
+    job = new_job("bidirectional")
+    sync_run(job, a, b)
+    assert b.where("m1")
+    job["exclude"] = "Sent*"  # matches only A's real name
+    sync_run(job, a, b)
+    assert a.where("m1") and b.where("m1")  # not treated as deleted on A
+
+
+def test_account_change_forgets_state():
+    a, b = FakeMailbox(["INBOX"]), FakeMailbox(["INBOX"])
+    a.add("INBOX", "m1")
+    job = new_job("bidirectional")
+    sync_run(job, a, b)
+    db.forget_account(job["account_b"])
+    b = FakeMailbox(["INBOX"])  # account B now points to another (empty) mailbox
+    sync_run(job, a, b)
+    assert a.where("m1") and b.where("m1")  # merged again instead of deleted on A
+
+
+def test_gmail_virtual_and_all_mail():
+    a = FakeMailbox(["INBOX", "[Gmail]/Alle Nachrichten", "[Gmail]/Gesendet", "[Gmail]/Markiert"],
+                    specials={"[Gmail]/Alle Nachrichten": r"\All", "[Gmail]/Gesendet": r"\Sent",
+                              "[Gmail]/Markiert": r"\Flagged"})
+    b = FakeMailbox(["INBOX", "Sent"], specials={"Sent": r"\Sent"})
+    for folder in ("[Gmail]/Gesendet", "[Gmail]/Alle Nachrichten", "[Gmail]/Markiert"):
+        a.add(folder, "sent1")
+    a.add("[Gmail]/Alle Nachrichten", "archived1")
+    sync_run(new_job("migrate"), a, b)
+    assert b.where("sent1") == {("Sent", frozenset())}  # not "Alle Nachrichten"
+    assert b.where("archived1") == {("Alle Nachrichten", frozenset())}
+    assert "Markiert" not in b.f and "[Gmail]/Markiert" not in b.f
+
+
+def test_folder_with_target_delimiter_is_skipped():
+    a = FakeMailbox(["INBOX", "Müller u. Co"])
+    b = FakeMailbox(["INBOX"], delim=".")
+    a.add("Müller u. Co", "m1")
+    a.add("INBOX", "m2")
+    assert sync_run(new_job("bidirectional"), a, b).get("copied") == 1
+    assert list(b.f) == ["INBOX"]
+
+
 def test_imap_parsing():
     from app import imap
     assert imap.decode_mutf7("Entw&APw-rfe") == "Entwürfe" and imap.decode_mutf7("A&-B") == "A&B"

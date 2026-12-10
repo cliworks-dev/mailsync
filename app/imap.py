@@ -127,7 +127,7 @@ class Mailbox:
         self._ok(self.c.delete(quote(name)), f"DELETE {name}")
 
     def get_uidvalidity(self, folder):
-        self.select(folder, force=True)
+        self.select(folder)
         return self.uidvalidity
 
     def fetch_flags(self, folder):

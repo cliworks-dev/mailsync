@@ -12,7 +12,9 @@ from .imap import decode_mutf7
 
 Msg = namedtuple("Msg", "folder uid flags")
 
-SPECIALS = (r"\Sent", r"\Trash", r"\Drafts", r"\Junk", r"\Archive")
+SPECIALS = (r"\Sent", r"\Trash", r"\Drafts", r"\Junk", r"\Archive", r"\All")
+# Virtual folders (Gmail "Markiert"/"Wichtig") only show mails that live elsewhere -> never synced
+VIRTUAL = {r"\flagged", r"\important"}
 # Fallback for servers without SPECIAL-USE (only top-level folders, compared lowercased + decoded)
 GUESS = {
     r"\Sent": {"sent", "sent items", "sent messages", "sent mail", "gesendet", "gesendete elemente",
@@ -34,6 +36,7 @@ class Folders:
     """Maps logical folder names (INBOX, \\Sent, Projekte/Kunde) to a server's real names."""
 
     def __init__(self, entries):
+        entries = [e for e in entries if not e[2] & VIRTUAL]
         self.delim = next((d for _, d, _ in entries if d), "/")
         names = [n for n, _, _ in entries if n.upper() != "INBOX"]
         p = "INBOX" + self.delim
@@ -72,13 +75,28 @@ def _patterns(s):
     return [p.strip().lower() for p in s.replace("\n", ",").split(",") if p.strip()]
 
 
-def _wanted(folders, include, exclude):
+def _wanted(fa, fb, include, exclude, log, both_ways):
+    """-> (wanted logicals on A, on B). A filter matching a folder's name on either side applies to
+    both sides, so e.g. excluding "Sent" also excludes "Gesendete Elemente" on the other side."""
     inc, exc = _patterns(include), _patterns(exclude)
 
     def match(lg, pats):
-        names = {decode_mutf7(lg).lower(), decode_mutf7(folders.real[lg]).lower()}
+        names = {decode_mutf7(n).lower() for n in (lg, fa.real.get(lg), fb.real.get(lg)) if n}
         return any(fnmatch.fnmatchcase(n, p) for n in names for p in pats)
-    return {lg for lg in folders.real if (not inc or match(lg, inc)) and not match(lg, exc)}
+
+    def creatable(lg, f):
+        # a name part containing the target's delimiter would turn into a subfolder there
+        return lg in f.real or lg.startswith("\\") or not any(f.delim in p for p in lg.split("/"))
+
+    ok = set()
+    for lg in fa.real.keys() | fb.real.keys():
+        if (inc and not match(lg, inc)) or match(lg, exc):
+            continue
+        if not creatable(lg, fb) or (both_ways and not creatable(lg, fa)):
+            log(f"Ordner übersprungen: {decode_mutf7(lg)} enthält das Trennzeichen der anderen Seite")
+            continue
+        ok.add(lg)
+    return ok & fa.real.keys(), ok & fb.real.keys()
 
 
 def _ensure(mb, f, lg, src_f, log):
@@ -93,11 +111,12 @@ def snapshot(mb, account_id, f, logicals):
     """-> {key: Msg} for all messages in the given logical folders. Uses the UID cache so only
     headers of new messages are fetched."""
     out = {}
-    for lg in sorted(logicals):
+    # \All (Gmail "Alle Nachrichten") last, so a mail found in a real folder too is assigned there
+    for lg in sorted(logicals, key=lambda lg: (lg == r"\All", lg)):
         real = f.real[lg]
-        uv = mb.get_uidvalidity(real)
-        cache = db.cache_load(account_id, real, uv)
         flags = mb.fetch_flags(real)
+        uv = mb.get_uidvalidity(real)  # folder is selected already -> no second SELECT
+        cache = db.cache_load(account_id, real, uv)
         new = [u for u in flags if u not in cache]
         added = mb.fetch_keys(real, new) if new else {}
         removed = [u for u in cache if u not in flags]
@@ -180,8 +199,8 @@ def run(job, a, b, log):
     mode = job["mode"]
     fa = Folders(a.list_folders())
     fb = Folders(b.list_folders())
-    wa = _wanted(fa, job["include"], job["exclude"])
-    wb = _wanted(fb, job["include"], job["exclude"])
+    wa, wb = _wanted(fa, fb, job["include"], job["exclude"], log,
+                     both_ways=(mode == "bidirectional"))
     count = defaultdict(int)
     folder_deletes = []
 

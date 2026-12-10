@@ -81,6 +81,16 @@ def cache_update(account_id, folder, uidvalidity, added, removed):
                       [(account_id, folder, u) for u in removed])
 
 
+def forget_account(account_id):
+    """Account now points to another mailbox: its UID cache and every job's sync state are stale
+    (an old state would make the new mailbox look like everything was deleted)."""
+    with connect() as c:
+        c.execute("DELETE FROM uid_cache WHERE account_id=?", (account_id,))
+        for t in ("sync_state", "sync_folders"):
+            c.execute(f"DELETE FROM {t} WHERE job_id IN "
+                      "(SELECT id FROM jobs WHERE account_a=? OR account_b=?)", (account_id, account_id))
+
+
 # --- bidirectional state: what both sides looked like after the last run ---
 
 def state_load(job_id):

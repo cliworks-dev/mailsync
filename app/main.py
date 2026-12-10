@@ -222,11 +222,18 @@ def account_form(request: Request, aid: int):
 @app.post("/accounts/{aid}")
 async def account_save(request: Request, aid: int):
     f = await request.form()
-    vals = (f["name"].strip(), f["host"].strip(), int(f["port"]), f["security"], f["username"].strip())
     if f["security"] not in ("ssl", "starttls", "none"):
         return back("/accounts", err="Ungültige Verschlüsselung")
+    try:
+        port = int(f["port"])
+    except ValueError:
+        return back("/accounts", err="Ungültiger Port")
+    vals = (f["name"].strip(), f["host"].strip(), port, f["security"], f["username"].strip())
     pw = f.get("password", "")
     if aid:
+        old = db.one("SELECT host, port, username FROM accounts WHERE id=?", aid)
+        if old and (old["host"].lower(), old["port"], old["username"]) != (vals[1].lower(), port, vals[4]):
+            db.forget_account(aid)
         db.run("UPDATE accounts SET name=?, host=?, port=?, security=?, username=? WHERE id=?", *vals, aid)
         if pw:
             db.run("UPDATE accounts SET password_enc=? WHERE id=?", fernet.encrypt(pw.encode()).decode(), aid)
@@ -289,6 +296,7 @@ async def job_save(request: Request, jid: int):
         if st == "interval" and int(sv) < 1:
             raise ValueError("Intervall muss ≥ 1 Minute sein")
         trigger_for({"schedule_type": st, "schedule_value": sv})
+        int(f["account_a"]), int(f["account_b"])
     except ValueError as e:
         return back(f"/jobs/{jid}", err=f"Ungültige Eingabe: {e}")
     vals = (f["name"].strip(), f["mode"], int(f["account_a"]), int(f["account_b"]), f.get("include", ""),
@@ -297,7 +305,7 @@ async def job_save(request: Request, jid: int):
         old = db.one("SELECT mode, account_a, account_b FROM jobs WHERE id=?", jid)
         db.run("UPDATE jobs SET name=?, mode=?, account_a=?, account_b=?, include=?, exclude=?, "
                "schedule_type=?, schedule_value=? , enabled=? WHERE id=?", *vals, jid)
-        if tuple(old) != vals[1:4]:  # different pairing -> old sync state is meaningless
+        if old and tuple(old) != vals[1:4]:  # different pairing -> old sync state is meaningless
             db.run("DELETE FROM sync_state WHERE job_id=?", jid)
             db.run("DELETE FROM sync_folders WHERE job_id=?", jid)
     else:
