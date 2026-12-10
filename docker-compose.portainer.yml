@@ -1,0 +1,23 @@
+# Für Portainer-Stacks mit dem lokal gebauten Image mailsync:latest.
+# Die Variablen (ADMIN_PASSWORD, optional SECRET_KEY, HTTPS_ONLY) im Stack unter "Environment variables" setzen.
+services:
+  mailsync:
+    image: mailsync:latest
+    pull_policy: never  # lokales Image verwenden, nie von Docker Hub ziehen
+    container_name: mailsync
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - mailsync-data:/data
+    environment:
+      ADMIN_USER: admin
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD setzen}
+      # Verschlüsselt die gespeicherten IMAP-Passwörter. Ohne Angabe wird /data/secret.key erzeugt.
+      SECRET_KEY: ${SECRET_KEY:-}
+      # Auf 1 setzen, wenn die App nur über HTTPS (Reverse Proxy) erreichbar ist
+      HTTPS_ONLY: ${HTTPS_ONLY:-0}
+      TZ: Europe/Berlin
+
+volumes:
+  mailsync-data:
