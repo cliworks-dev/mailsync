@@ -1,9 +1,10 @@
-# Für Portainer-Stacks mit dem lokal gebauten Image mailsync:latest.
+# Für Portainer-Stacks. Das Image wird bei jedem Push auf main von GitHub Actions gebaut
+# (.github/workflows/docker.yml) und beim Deploy/Update des Stacks frisch von ghcr.io gezogen.
 # Die Variablen (ADMIN_PASSWORD, optional SECRET_KEY, HTTPS_ONLY) im Stack unter "Environment variables" setzen.
 services:
   mailsync:
-    image: mailsync:latest
-    pull_policy: never  # lokales Image verwenden, nie von Docker Hub ziehen
+    image: ghcr.io/cliworks-dev/mailsync:latest
+    pull_policy: always
     container_name: mailsync
     restart: unless-stopped
     ports:
