@@ -51,6 +51,7 @@
 
     /* grouped inset list (Settings style) */
     .group { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; margin-bottom: 1.5rem; }
+    .group.has-menus { overflow: visible; }  /* else the job menus' popovers get cut off */
     .group-title { font-size: .8rem; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); margin: 0 0 .4rem 1rem; }
     .group-note { font-size: .8rem; color: var(--muted); margin: -1rem 1rem 1.5rem; }
     .row { display: flex; align-items: center; gap: 1rem; padding: .85rem 1rem; position: relative; }

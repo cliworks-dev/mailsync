@@ -7,7 +7,7 @@
     <a href="/jobs/0" class="btn primary">+ Job</a>
   </div>
 </div>
-<div class="group">
+<div class="group has-menus">
   {% for j in jobs %}
   {% set nxt = next.get(j.id|string) %}
   <div class="row">
