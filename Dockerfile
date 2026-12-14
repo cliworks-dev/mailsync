@@ -3,6 +3,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data
 WORKDIR /app
 COPY requirements.txt .
+# pst-utils: readpst for importing Outlook .pst files
+RUN apt-get update && apt-get install -y --no-install-recommends pst-utils && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir -r requirements.txt \
     && useradd --uid 1000 --create-home mailsync \
     && mkdir -p /data && chown mailsync /data

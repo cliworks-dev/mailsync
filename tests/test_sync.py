@@ -291,6 +291,79 @@ def test_watchtower_hook_postpones_during_run():
     db.run("UPDATE runs SET status='ok' WHERE id=?", rid)
 
 
+def _mail(mid, extra=""):
+    return f"Message-ID: <{mid}>\nSubject: {mid}\nDate: Mon, 3 Mar 2025 10:00:00 +0100\n{extra}\nbody\n".encode()
+
+
+def _emlx(raw, flags):
+    import plistlib
+    return f"{len(raw)}\n".encode() + raw + plistlib.dumps({"flags": flags})
+
+
+def test_import_apple_mail_mbox_thunderbird_eml():
+    import zipfile
+    from app import importer
+    d = tempfile.mkdtemp()
+    z = os.path.join(d, "export.zip")
+    with zipfile.ZipFile(z, "w") as zf:
+        # Apple Mail export inside a wrapper folder; Projekte.mbox has a sub mailbox
+        zf.writestr("Export/Projekte.mbox/mbox", b"From x\n" + _mail("ap1", "Status: RO") + b"From x\n" + _mail("ap2"))
+        zf.writestr("Export/Projekte.mbox/Kunde.mbox/mbox", b"From x\n" + _mail("ap3", "X-Status: F"))
+        zf.writestr("Export/Projekte.mbox/table_of_contents", b"\0\1binary")
+        # raw Apple Mail library: emlx with flags (read + answered), a deleted one and a partial one
+        zf.writestr("Export/INBOX.mbox/1A2B/Data/Messages/1.emlx", _emlx(_mail("ae1"), 1 | 4))
+        zf.writestr("Export/INBOX.mbox/1A2B/Data/Messages/2.emlx", _emlx(_mail("ae2"), 2))
+        zf.writestr("Export/INBOX.mbox/1A2B/Data/Messages/3.partial.emlx", _emlx(_mail("ae3"), 0))
+    tb = os.path.join(d, "tb.zip")
+    with zipfile.ZipFile(tb, "w") as zf:  # Thunderbird: folder files without extension, .sbd subfolders
+        zf.writestr("Local Folders/Archiv", b"From - x\n" + _mail("tb1", "X-Mozilla-Status: 0005"))
+        zf.writestr("Local Folders/Archiv.sbd/2024", b"From - x\n" + _mail("tb2", "X-Mozilla-Status: 0000"))
+        zf.writestr("Local Folders/Archiv.msf", b"// index")
+    eml = os.path.join(d, "single.eml")
+    open(eml, "wb").write(_mail("e1"))
+
+    job = new_job("migrate")
+    b = FakeMailbox(["INBOX"])
+    log = []
+    c = importer.run(b, job["account_b"], "Import", [z, tb, eml], os.path.join(d, "w"), log.append)
+    assert b.where("ap1") == {("Import/Projekte", frozenset({r"\Seen"}))}
+    assert b.where("ap2") == {("Import/Projekte", frozenset({r"\Seen"}))}  # no Status header: read
+    assert b.where("ap3") == {("Import/Projekte/Kunde", frozenset({r"\Flagged"}))}
+    assert b.where("ae1") == {("Import/INBOX", frozenset({r"\Seen", r"\Answered"}))}
+    assert not b.where("ae2") and not b.where("ae3")  # deleted / partial
+    assert b.where("tb1") == {("Import/Archiv", frozenset({r"\Seen", r"\Flagged"}))}
+    assert b.where("tb2") == {("Import/Archiv/2024", frozenset())}
+    assert b.where("e1") == {("Import", frozenset({r"\Seen"}))}  # no flag info: imported as read
+    assert c["copied"] == 7 and c["skipped"] == 1 and c["errors"] == 0
+    assert any("partial" in line for line in log)
+
+    c = importer.run(b, job["account_b"], "Import", [z, tb, eml], os.path.join(d, "w2"), lambda m: None)
+    assert c["copied"] == 0 and c["duplicates"] == 7  # re-import adds nothing
+
+
+def test_runs_table_upgrade_keeps_history():
+    import sqlite3
+    path = os.path.join(tempfile.mkdtemp(), "old.db")
+    c = sqlite3.connect(path)
+    c.executescript("""CREATE TABLE jobs (id INTEGER PRIMARY KEY);
+        CREATE TABLE runs (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+        started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL, copied INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
+        moved INTEGER DEFAULT 0, flags INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, log TEXT DEFAULT '');
+        INSERT INTO jobs VALUES (1); INSERT INTO runs (job_id, started, status, copied, log) VALUES (1, 'x', 'ok', 5, 'alt');""")
+    c.commit()
+    c.close()
+    old = db.DB_PATH
+    db.DB_PATH = path
+    try:
+        db.init()
+        db.init()
+        r = db.one("SELECT * FROM runs")
+        assert (r["job_id"], r["copied"], r["log"], r["done"], r["title"]) == (1, 5, "alt", 0, None)
+        db.run("INSERT INTO runs (job_id, title, started, status) VALUES (NULL, 'Import', 'y', 'ok')")
+    finally:
+        db.DB_PATH = old
+
+
 def test_notify_only_on_change():
     from app.notify import should_notify
     assert should_notify(None, "fehler") and should_notify("ok", "blockiert")

@@ -4,6 +4,14 @@ import sqlite3
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 DB_PATH = os.path.join(DATA_DIR, "mailsync.db")
 
+# job_id is NULL for imports, which have a title instead
+RUNS = """CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY, job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE, title TEXT,
+    started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,
+    copied INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, moved INTEGER DEFAULT 0,
+    flags INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, log TEXT DEFAULT '',
+    done INTEGER DEFAULT 0, total INTEGER DEFAULT 0);"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,
@@ -14,12 +22,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     include TEXT NOT NULL DEFAULT '', exclude TEXT NOT NULL DEFAULT '',
     schedule_type TEXT NOT NULL DEFAULT 'manual', schedule_value TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1, allow_deletes_once INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS runs (
-    id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,
-    copied INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, moved INTEGER DEFAULT 0,
-    flags INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, log TEXT DEFAULT '',
-    done INTEGER DEFAULT 0, total INTEGER DEFAULT 0);
+{RUNS}
 CREATE TABLE IF NOT EXISTS sync_state (
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, key TEXT NOT NULL,
     folder TEXT NOT NULL, flags TEXT NOT NULL, PRIMARY KEY (job_id, key));
@@ -31,7 +34,7 @@ CREATE TABLE IF NOT EXISTS uid_cache (
     uidvalidity INTEGER NOT NULL, uid INTEGER NOT NULL, key TEXT NOT NULL,
     PRIMARY KEY (account_id, folder, uid));
 CREATE INDEX IF NOT EXISTS runs_job ON runs(job_id, id);
-"""
+""".replace("{RUNS}", RUNS)
 
 
 def connect():
@@ -46,10 +49,14 @@ def init():
     with connect() as c:
         c.execute("PRAGMA journal_mode = WAL")
         c.executescript(SCHEMA)
-        cols = {r[1] for r in c.execute("PRAGMA table_info(runs)")}
-        for col in ("done", "total"):  # added later: upgrade databases created before
-            if col not in cols:
-                c.execute(f"ALTER TABLE runs ADD COLUMN {col} INTEGER DEFAULT 0")
+        cols = {r["name"]: r for r in c.execute("PRAGMA table_info(runs)")}
+        if "title" not in cols or cols["job_id"]["notnull"]:
+            # runs of older versions: job_id NOT NULL, no title/done/total -> rebuild (SQLite can't alter that)
+            keep = ", ".join(cols)  # every old column still exists in the new table
+            c.executescript(f"""PRAGMA foreign_keys = OFF; BEGIN;
+                ALTER TABLE runs RENAME TO runs_old; {RUNS}
+                INSERT INTO runs ({keep}) SELECT {keep} FROM runs_old; DROP TABLE runs_old;
+                CREATE INDEX IF NOT EXISTS runs_job ON runs(job_id, id); COMMIT; PRAGMA foreign_keys = ON;""")
 
 
 def rows(sql, *args):

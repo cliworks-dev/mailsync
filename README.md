@@ -30,6 +30,18 @@ Ordnerfilter: kommagetrennte Muster, z. B. `INBOX, Projekte/*` oder Ausschlüsse
 
 Wird bei einem Konto Server, Port oder Benutzer geändert, wird der Sync-Status aller Jobs mit diesem Konto zurückgesetzt. Der nächste Lauf führt dann wieder zusammen, statt zu löschen.
 
+## Import von Dateien
+Unter **Import** lassen sich Mail-Dateien in ein Konto übernehmen, die Ordnerstruktur landet unterhalb eines Zielordners (Standard `Import`):
+- **Outlook:** `.pst` (auch `.ost`) direkt hochladen. Umgewandelt wird mit `readpst` (im Image enthalten), nur Mails, keine Kontakte oder Termine.
+- **Apple Mail** (auch POP-Konten): Postfächer markieren, *Postfach → Postfach exportieren…*, den Export im Finder komprimieren und die `.zip` hochladen. Ein ZIP der Ordner aus `~/Library/Mail` (`.emlx`) geht auch, aber `.partial.emlx` (Anhänge getrennt gespeichert) werden übersprungen.
+- **Sonstige:** `.mbox`, Thunderbird-Ordner, `.eml`, einzeln oder als `.zip`.
+
+Der Import läuft wie ein Job im Verlauf (Fortschritt, Protokoll, Benachrichtigung) und wartet, falls gerade ein Sync auf dem Konto läuft. Mails, die im Zielordner schon liegen (gleiche Message-ID), werden übersprungen, ein erneuter Import ist also gefahrlos. Gelesen/beantwortet/markiert wird übernommen, wo die Datei es enthält (mbox-Status, Thunderbird, `.emlx`); sonst werden Mails als gelesen importiert. Die hochgeladenen Dateien werden danach gelöscht.
+
+Achtung: Ist das Zielkonto Ziel eines **Spiegeln**-Jobs, löscht dessen nächster Lauf die importierten Mails wieder. Den Zielordner dort ausschließen oder ein anderes Konto wählen.
+
+Große Dateien laufen durch den Browser-Upload; ein Reverse Proxy davor braucht ein passendes Upload-Limit (z. B. `client_max_body_size 0;` bei nginx).
+
 ## Konfiguration (Umgebungsvariablen)
 | Variable | Bedeutung |
 |---|---|

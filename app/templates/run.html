@@ -3,7 +3,7 @@
 {% if run %}
 {% if run.status == 'läuft' %}<meta http-equiv="refresh" content="3">{% endif %}
 <div class="title-row">
-  <div><a href="/runs?job={{ run.job_id }}">‹ Verlauf</a><h1>{{ run.name }}</h1>
+  <div><a href="/runs{{ '?job=%d' % run.job_id if run.job_id }}">‹ Verlauf</a><h1>{{ run.name }}</h1>
     <p class="subtitle"><span class="pill {{ run.status }}">{{ run.status }}</span> &nbsp;{{ run.started }} – {{ run.finished or 'läuft' }}</p></div>
 </div>
 {% if run.total %}

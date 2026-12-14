@@ -5,6 +5,7 @@ import hmac
 import logging
 import os
 import secrets
+import shutil
 import threading
 import time
 import traceback
@@ -15,13 +16,13 @@ from urllib.parse import urlencode
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import db, notify, sync
+from . import db, importer, notify, sync
 from .imap import Mailbox
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -53,6 +54,7 @@ MODES = {
     "bidirectional": "Zwei-Wege-Sync (A ↔ B)",
 }
 KEEP_RUNS = 500
+IMPORT_DIR = os.path.join(db.DATA_DIR, "imports")
 
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.globals["MODES"] = MODES
@@ -62,6 +64,7 @@ scheduler = BackgroundScheduler(job_defaults={"max_instances": 1, "coalesce": Tr
 @asynccontextmanager
 async def lifespan(app):
     db.run("UPDATE runs SET status='abgebrochen', finished=? WHERE status='läuft'", now())
+    shutil.rmtree(IMPORT_DIR, ignore_errors=True)  # uploads of imports interrupted by a restart
     scheduler.start()
     for j in db.rows("SELECT id FROM jobs"):
         schedule(j["id"])
@@ -104,12 +107,55 @@ def _account_locks(ids):
 
 def connect(account_id):
     a = db.one("SELECT * FROM accounts WHERE id=?", account_id)
-    return Mailbox(a["host"], a["port"], a["security"], a["username"],
-                   fernet.decrypt(a["password_enc"].encode()).decode())
+    try:
+        password = fernet.decrypt(a["password_enc"].encode()).decode()
+    except InvalidToken:
+        raise RuntimeError(f"Passwort von Konto „{a['name']}“ lässt sich nicht entschlüsseln (SECRET_KEY bzw. "
+                           "/data/secret.key geändert?). Bitte im Konto neu eingeben.") from None
+    return Mailbox(a["host"], a["port"], a["security"], a["username"], password)
 
 
 def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+class RunLog:
+    """A row in runs whose log, counters and progress are saved while the work is going (at most every 2 s)."""
+
+    def __init__(self, job_id, name, title=None):
+        self.name, self.job_id = name, job_id
+        self.id = db.run("INSERT INTO runs (job_id, title, started, status) VALUES (?,?,?,?)",
+                         job_id, title, now(), "läuft")
+        self.lines, self.count, self.done, self.total, self.saved = [], {}, 0, 0, 0.0
+
+    def out(self, msg):
+        self.lines.append(f"{datetime.now():%H:%M:%S} {msg}")
+        log.info("[%s] %s", self.name, msg)
+        self.save()
+
+    def progress(self, done, total, count):
+        self.done, self.total, self.count = done, total, count
+        self.save(done == total)
+
+    def save(self, force=False, finished=None, status="läuft"):
+        if not force and time.monotonic() - self.saved < 2:
+            return
+        self.saved = time.monotonic()
+        c = self.count
+        db.run("UPDATE runs SET finished=?, status=?, copied=?, deleted=?, moved=?, flags=?, errors=?, done=?, "
+               "total=?, log=? WHERE id=?", finished, status, c.get("copied", 0), c.get("deleted", 0),
+               c.get("moved", 0), c.get("flags", 0), c.get("errors", 0), self.done, self.total,
+               "\n".join(self.lines[-5000:]), self.id)
+
+    def fail(self, e):
+        self.out(f"FEHLER: {str(e) or type(e).__name__}")
+        self.lines.append(traceback.format_exc())
+
+    def finish(self, status, count=None):
+        if count:  # else keep the live counters: a run that failed midway still reports what it did
+            self.count = count
+        self.save(force=True, finished=now(), status=status)
+        notify_run(self, status)
 
 
 def run_job(job_id):
@@ -123,74 +169,69 @@ def run_job(job_id):
             l.release()
         log.info("Job %s übersprungen: Konto belegt", job["name"])
         return
-    run_id = db.run("INSERT INTO runs (job_id, started, status) VALUES (?,?,?)", job_id, now(), "läuft")
-    lines = []
-    live = {"saved": 0.0, "done": 0, "total": 0, "count": {}}
-
-    def save(force=False):
-        """Write log, counters and progress while the run is going (at most every 2 s)."""
-        if not force and time.monotonic() - live["saved"] < 2:
-            return
-        live["saved"] = time.monotonic()
-        c = live["count"]
-        db.run("UPDATE runs SET copied=?, deleted=?, moved=?, flags=?, errors=?, done=?, total=?, log=? "
-               "WHERE id=?", c.get("copied", 0), c.get("deleted", 0), c.get("moved", 0), c.get("flags", 0),
-               c.get("errors", 0), live["done"], live["total"], "\n".join(lines[-5000:]), run_id)
-
-    def out(msg):
-        lines.append(f"{datetime.now():%H:%M:%S} {msg}")
-        log.info("[%s] %s", job["name"], msg)
-        save()
-
-    def progress(done, total, count):
-        live.update(done=done, total=total, count=count)
-        save(done == total)
-
+    r = RunLog(job_id, job["name"])
     status, count, boxes = "ok", {}, []
     try:
         boxes.append(connect(job["account_a"]))
         boxes.append(connect(job["account_b"]))
-        count = sync.run(dict(job), boxes[0], boxes[1], out, progress)
+        count = sync.run(dict(job), boxes[0], boxes[1], r.out, r.progress)
         if count.get("errors"):
             status = "warnung"
         if job["allow_deletes_once"]:
             db.run("UPDATE jobs SET allow_deletes_once=0 WHERE id=?", job_id)
     except sync.SafetyError as e:
         status = "blockiert"
-        out(str(e))
+        r.out(str(e))
     except Exception as e:
         status = "fehler"
-        out(f"FEHLER: {e}")
-        lines.append(traceback.format_exc())
+        r.fail(e)
     finally:
         for b in boxes:
             b.close()
         for l in locks:
             l.release()
-        count = count or live["count"]  # a run that failed midway still reports what it did
-        db.run("UPDATE runs SET finished=?, status=?, copied=?, deleted=?, moved=?, flags=?, errors=?, "
-               "done=?, total=?, log=? WHERE id=?", now(), status, count.get("copied", 0), count.get("deleted", 0),
-               count.get("moved", 0), count.get("flags", 0), count.get("errors", 0), live["done"], live["total"],
-               "\n".join(lines[-5000:]), run_id)
+        r.finish(status, count)
         db.run("DELETE FROM runs WHERE job_id=? AND id NOT IN "
                "(SELECT id FROM runs WHERE job_id=? ORDER BY id DESC LIMIT ?)", job_id, job_id, KEEP_RUNS)
-        notify_run(job, run_id, status, count, lines)
 
 
-def notify_run(job, run_id, status, count, lines):
+def run_import(r, account_id, base, uploads, work):
+    lock = _account_locks([account_id])[0]
+    if not lock.acquire(blocking=False):  # never write into an account while a sync job works on it
+        r.out("Warte, bis der laufende Sync dieses Kontos fertig ist …")
+        lock.acquire()
+    status, count, mb = "ok", {}, None
+    try:
+        mb = connect(account_id)
+        count = importer.run(mb, account_id, base, uploads, work, r.out, r.progress)
+        if count.get("errors") or count.get("skipped"):
+            status = "warnung"
+    except Exception as e:
+        status = "fehler"
+        r.fail(e)
+    finally:
+        if mb:
+            mb.close()
+        lock.release()
+        shutil.rmtree(work, ignore_errors=True)  # uploads can be gigabytes
+        r.finish(status, count)
+
+
+def notify_run(r, status):
     if not notify.enabled():
         return
-    # 'abgebrochen' = interrupted by a restart (e.g. Watchtower update), says nothing about the job
-    prev = db.one("SELECT status FROM runs WHERE job_id=? AND id<? AND status<>'abgebrochen' "
-                  "ORDER BY id DESC LIMIT 1", job["id"], run_id)
-    if not notify.should_notify(prev and prev["status"], status):
-        return
-    head = "wieder OK" if status == "ok" else status.upper()
-    body = (f"Job: {job['name']}\nStatus: {status}\nLauf: #{run_id}\n"
-            + ", ".join(f"{k}={v}" for k, v in sorted(count.items()))
-            + "\n\nLetzte Log-Zeilen:\n" + "\n".join(lines[-40:]))
+    if r.job_id is not None:  # imports run once: always report how they ended
+        # 'abgebrochen' = interrupted by a restart, says nothing about the job
+        prev = db.one("SELECT status FROM runs WHERE job_id=? AND id<? AND status<>'abgebrochen' "
+                      "ORDER BY id DESC LIMIT 1", r.job_id, r.id)
+        if not notify.should_notify(prev and prev["status"], status):
+            return
+    head = "wieder OK" if status == "ok" and r.job_id is not None else status.upper()
+    body = (f"{r.name}\nStatus: {status}\nLauf: #{r.id}\n"
+            + ", ".join(f"{k}={v}" for k, v in sorted(r.count.items()))
+            + "\n\nLetzte Log-Zeilen:\n" + "\n".join(r.lines[-40:]))
     try:
-        notify.send(f"MailSync: {job['name']} {head}", body)
+        notify.send(f"MailSync: {r.name} {head}", body)
     except Exception as e:
         log.warning("Benachrichtigung fehlgeschlagen: %s", e)
 
@@ -394,7 +435,8 @@ def job_reset(jid: int):
 @app.get("/runs")
 def runs(request: Request, job: int = 0):
     rows = db.rows("SELECT r.id, r.job_id, r.started, r.finished, r.status, r.copied, r.deleted, r.moved, "
-                   "r.flags, r.errors, r.done, r.total, j.name FROM runs r JOIN jobs j ON j.id=r.job_id "
+                   "r.flags, r.errors, r.done, r.total, COALESCE(j.name, r.title) AS name FROM runs r "
+                   "LEFT JOIN jobs j ON j.id=r.job_id "
                    "WHERE ?=0 OR r.job_id=? ORDER BY r.id DESC LIMIT 200", job, job)
     return page(request, "runs.html", runs=rows, job=job)
 
@@ -402,4 +444,39 @@ def runs(request: Request, job: int = 0):
 @app.get("/runs/{rid}")
 def run_detail(request: Request, rid: int):
     return page(request, "run.html", run=db.one(
-        "SELECT r.*, j.name FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.id=?", rid))
+        "SELECT r.*, COALESCE(j.name, r.title) AS name FROM runs r LEFT JOIN jobs j ON j.id=r.job_id "
+        "WHERE r.id=?", rid))
+
+
+# ---------------- import ----------------
+
+@app.get("/import")
+def import_form(request: Request, err: str = ""):
+    mirrored = db.rows("SELECT DISTINCT a.name FROM jobs j JOIN accounts a ON a.id=j.account_b "
+                       "WHERE j.mode='mirror'")
+    return page(request, "import.html", err=err, mirrored=[m["name"] for m in mirrored],
+                accounts=db.rows("SELECT id, name FROM accounts ORDER BY name"))
+
+
+@app.post("/import")
+async def import_upload(request: Request):
+    f = await request.form()
+    files = [x for x in f.getlist("files") if getattr(x, "filename", "")]
+    acc = db.one("SELECT id, name FROM accounts WHERE id=?", int(f.get("account") or 0))
+    if not acc or not files:
+        return back("/import", err="Bitte Zielkonto und mindestens eine Datei wählen")
+    base = "/".join(p.strip() for p in f.get("folder", "").split("/") if p.strip())
+    names = ", ".join(x.filename for x in files)
+    r = RunLog(None, f"Import {names[:60]}", f"Import: {names[:80]} → {acc['name']}/{base}")
+    work = os.path.join(IMPORT_DIR, str(r.id))
+    uploads = []
+    for i, x in enumerate(files):  # own directory per file: same names must not overwrite each other
+        d = os.path.join(work, "up", str(i))
+        os.makedirs(d)
+        path = os.path.join(d, os.path.basename(x.filename.replace("\\", "/")) or "upload")
+        with open(path, "wb") as out:
+            await asyncio.to_thread(shutil.copyfileobj, x.file, out, 1 << 20)
+        uploads.append(path)
+    r.out(f"{len(uploads)} Datei(en) hochgeladen, Ziel: {acc['name']} / {base or '(oberste Ebene)'}")
+    scheduler.add_job(run_import, args=[r, acc["id"], base, uploads, work])  # extracts to work/x<n>
+    return back(f"/runs/{r.id}")

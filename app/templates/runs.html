@@ -11,7 +11,7 @@
     <tbody>
     {% for r in runs %}
       <tr>
-        <td><a href="/runs?job={{ r.job_id }}">{{ r.name }}</a></td>
+        <td>{% if r.job_id %}<a href="/runs?job={{ r.job_id }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</td>
         <td><a href="/runs/{{ r.id }}">{{ r.started }}</a></td>
         <td><span class="pill {{ r.status }}">{{ r.status }}{% if r.status == 'läuft' and r.total %} {{ 100 * r.done // r.total }} %{% endif %}</span></td>
         <td class="num">{{ r.copied }}</td><td class="num">{{ r.deleted }}</td><td class="num">{{ r.moved }}</td><td class="num">{{ r.flags }}</td><td class="num">{{ r.errors }}</td>
