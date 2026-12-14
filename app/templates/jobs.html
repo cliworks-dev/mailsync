@@ -2,7 +2,10 @@
 {% block content %}
 <div class="title-row">
   <div><h1>Jobs</h1><p class="subtitle">Migrationen und Synchronisationen zwischen deinen Postfächern.</p></div>
-  <a href="/jobs/0" class="btn primary">+ Job</a>
+  <div>
+    <form method="post" action="/notify-test" class="inline"><button>Testmail senden</button></form>
+    <a href="/jobs/0" class="btn primary">+ Job</a>
+  </div>
 </div>
 <div class="group">
   {% for j in jobs %}

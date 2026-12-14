@@ -1,12 +1,15 @@
 # Für Portainer-Stacks. Das Image wird bei jedem Push auf main von GitHub Actions gebaut
-# (.github/workflows/docker.yml) und beim Deploy/Update des Stacks frisch von ghcr.io gezogen.
-# Die Variablen (ADMIN_PASSWORD, optional SECRET_KEY, HTTPS_ONLY) im Stack unter "Environment variables" setzen.
+# (.github/workflows/docker.yml); Watchtower holt neue Versionen innerhalb von 5 Minuten selbst.
+# Die Variablen im Stack unter "Environment variables" setzen: ADMIN_PASSWORD, optional SECRET_KEY, HTTPS_ONLY
+# und für Mail-Benachrichtigungen SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, NOTIFY_TO (siehe README).
 services:
   mailsync:
     image: ghcr.io/cliworks-dev/mailsync:latest
     pull_policy: always
     container_name: mailsync
     restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     ports:
       - "8000:8000"
     volumes:
@@ -18,6 +21,26 @@ services:
       SECRET_KEY: ${SECRET_KEY:-}
       # Auf 1 setzen, wenn die App nur über HTTPS (Reverse Proxy) erreichbar ist
       HTTPS_ONLY: ${HTTPS_ONLY:-0}
+      TZ: Europe/Berlin
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      NOTIFY_TO: ${NOTIFY_TO:-}
+      NOTIFY_FROM: ${NOTIFY_FROM:-}
+
+  # Aktualisiert nur Container mit dem Label oben (also nicht den Rest des Hosts).
+  # Gepflegter Fork, das Original containrrr/watchtower ist eingestellt.
+  watchtower:
+    image: nickfedor/watchtower:latest
+    container_name: mailsync-watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_POLL_INTERVAL: "300"
+      WATCHTOWER_CLEANUP: "true"  # alte Images löschen
       TZ: Europe/Berlin
 
 volumes:

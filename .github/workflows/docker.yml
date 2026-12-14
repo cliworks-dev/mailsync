@@ -1,4 +1,4 @@
-# Baut bei jedem Push auf main das Image und lädt es als ghcr.io/<owner>/mailsync:latest hoch.
+# Testet bei jedem Push auf main, baut dann das Image und lädt es als ghcr.io/<owner>/mailsync:latest hoch.
 name: docker
 on:
   push:
@@ -6,7 +6,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest && python -m pytest tests
+
   image:
+    needs: test  # kaputter Code wird nie zum Image
     runs-on: ubuntu-latest
     permissions:
       contents: read

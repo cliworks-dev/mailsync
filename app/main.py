@@ -20,7 +20,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import db, sync
+from . import db, notify, sync
 from .imap import Mailbox
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -156,6 +156,25 @@ def run_job(job_id):
                "\n".join(lines[-5000:]), run_id)
         db.run("DELETE FROM runs WHERE job_id=? AND id NOT IN "
                "(SELECT id FROM runs WHERE job_id=? ORDER BY id DESC LIMIT ?)", job_id, job_id, KEEP_RUNS)
+        notify_run(job, run_id, status, count, lines)
+
+
+def notify_run(job, run_id, status, count, lines):
+    if not notify.enabled():
+        return
+    # 'abgebrochen' = interrupted by a restart (e.g. Watchtower update), says nothing about the job
+    prev = db.one("SELECT status FROM runs WHERE job_id=? AND id<? AND status<>'abgebrochen' "
+                  "ORDER BY id DESC LIMIT 1", job["id"], run_id)
+    if not notify.should_notify(prev and prev["status"], status):
+        return
+    head = "wieder OK" if status == "ok" else status.upper()
+    body = (f"Job: {job['name']}\nStatus: {status}\nLauf: #{run_id}\n"
+            + ", ".join(f"{k}={v}" for k, v in sorted(count.items()))
+            + "\n\nLetzte Log-Zeilen:\n" + "\n".join(lines[-40:]))
+    try:
+        notify.send(f"MailSync: {job['name']} {head}", body)
+    except Exception as e:
+        log.warning("Benachrichtigung fehlgeschlagen: %s", e)
 
 
 def trigger_for(job):
@@ -326,6 +345,17 @@ def job_delete(jid: int):
 def job_run(jid: int):
     scheduler.add_job(run_job, args=[jid])
     return back("/jobs", msg="Job gestartet")
+
+
+@app.post("/notify-test")
+async def notify_test():
+    if not notify.enabled():
+        return back("/jobs", err="Benachrichtigung nicht eingerichtet (SMTP_HOST und NOTIFY_TO setzen)")
+    try:
+        await asyncio.to_thread(notify.send, "MailSync: Testmail", "Benachrichtigungen funktionieren.")
+        return back("/jobs", msg="Testmail gesendet")
+    except Exception as e:
+        return back("/jobs", err=f"Testmail fehlgeschlagen: {e}")
 
 
 @app.post("/jobs/{jid}/allow-deletes")

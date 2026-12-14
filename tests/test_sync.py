@@ -269,6 +269,15 @@ def test_imap_parsing():
     assert imap.message_key(items[0][1], "99") == "<x@y>"
 
 
+def test_notify_only_on_change():
+    from app.notify import should_notify
+    assert should_notify(None, "fehler") and should_notify("ok", "blockiert")
+    assert not should_notify("fehler", "fehler")  # still failing -> no second mail
+    assert should_notify("fehler", "warnung")  # different problem
+    assert should_notify("blockiert", "ok")  # recovered
+    assert not should_notify("ok", "ok") and not should_notify(None, "ok")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

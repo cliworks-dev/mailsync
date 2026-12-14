@@ -38,9 +38,17 @@ Wird bei einem Konto Server, Port oder Benutzer geändert, wird der Sync-Status 
 | `SECRET_KEY` | Verschlüsselt die gespeicherten IMAP-Passwörter und signiert die Session. Ohne Angabe wird `/data/secret.key` erzeugt. **Nicht verlieren**, sonst müssen alle Passwörter neu eingegeben werden. |
 | `HTTPS_ONLY` | `1`, wenn die App nur über HTTPS (Reverse Proxy) erreichbar ist. Das Session-Cookie wird dann nur über HTTPS gesendet. |
 
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Optional. SMTP-Server für Benachrichtigungen. Port 587 = STARTTLS (Standard), 465 = SSL. |
+| `NOTIFY_TO`, `NOTIFY_FROM` | Empfänger bzw. Absender (Standard: `SMTP_USER`). Ohne `SMTP_HOST` und `NOTIFY_TO` gibt es keine Mails. |
+
+Benachrichtigt wird, wenn ein Lauf mit „warnung“, „blockiert“ oder „fehler“ endet und wenn der Job danach wieder „ok“ ist. Wer jede Minute läuft und dauerhaft fehlschlägt, bekommt also eine Mail, nicht eine pro Lauf. Mit „Testmail senden“ unter **Jobs** lässt sich die Konfiguration prüfen.
+
 Alle Daten liegen im Volume `/data` (SQLite).
 
 Die App gehört hinter einen Reverse Proxy mit HTTPS, wenn sie nicht nur im LAN erreichbar ist. Bitte nur einen Container bzw. Worker betreiben, weil der Scheduler im Webprozess läuft.
+
+## Deployment mit Portainer
+`docker-compose.portainer.yml` als Stack anlegen. Bei jedem Push auf `main` testet GitHub Actions, baut das Image und lädt es nach `ghcr.io/cliworks-dev/mailsync:latest`. Der Watchtower-Container im Stack holt die neue Version innerhalb von 5 Minuten und startet MailSync neu. Ein Lauf, der dabei unterbrochen wird, steht im Verlauf als „abgebrochen“ und wird beim nächsten Mal ohne Datenverlust fortgesetzt.
 
 ## Entwicklung
 ```bash
