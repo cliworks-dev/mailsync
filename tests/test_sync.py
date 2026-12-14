@@ -36,7 +36,9 @@ class FakeMailbox:
         return [(n, self.delim, {self.specials[n].lower()} if n in self.specials else set()) for n in self.f]
 
     def create_folder(self, name):
-        self.f.setdefault(name, {})
+        if name.lower() in (n.lower() for n in self.f):
+            raise OSError(f"CREATE {name}: [ALREADYEXISTS]")
+        self.f[name] = {}
 
     def delete_folder(self, name):
         del self.f[name]
@@ -233,6 +235,18 @@ def test_folder_with_target_delimiter_is_skipped():
     a.add("INBOX", "m2")
     assert sync_run(new_job("bidirectional"), a, b).get("copied") == 1
     assert list(b.f) == ["INBOX"]
+
+
+def test_folder_name_taken_by_other_folder_is_skipped():
+    # A: real spam folder "Spam" plus a plain "Junk"; B: "Junk" is its spam folder
+    a = FakeMailbox(["INBOX", "Spam", "Junk"], specials={"Spam": r"\Junk"})
+    b = FakeMailbox(["INBOX", "Junk"])
+    a.add("Spam", "s1")
+    a.add("Junk", "j1")
+    for mode in ("bidirectional", "migrate"):
+        sync_run(new_job(mode), a, b)  # used to fail: CREATE Junk -> ALREADYEXISTS
+        assert b.where("s1") == {("Junk", frozenset())}
+        assert b.where("j1") == set()  # not merged into B's spam folder
 
 
 def test_imap_parsing():

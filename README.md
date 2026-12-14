@@ -56,3 +56,4 @@ DATA_DIR=./data ADMIN_PASSWORD=pw uvicorn app.main:app --reload
 - Andere Keywords (z. B. `$Forwarded`, Labels) werden nicht synchronisiert.
 - Gmail: „Markiert“ und „Wichtig“ werden übersprungen. Sie zeigen nur Mails an, die schon in anderen Ordnern liegen. „Alle Nachrichten“ bekommt nur Mails, die in keinem anderen Ordner liegen, also archivierte Mails.
 - Ordner, deren Name das Trennzeichen der anderen Seite enthält (z. B. `Müller u. Co` mit Trennzeichen `.`), werden übersprungen und im Log vermerkt. Sonst würden auf der anderen Seite Unterordner daraus.
+- Ebenso übersprungen wird ein Ordner, dessen Name auf der anderen Seite schon einem anderen Ordner gehört (z. B. A hat `Spam` als Spam-Ordner und zusätzlich `Junk`, auf B ist `Junk` der Spam-Ordner). Abhilfe: den Ordner umbenennen oder per Filter ausschließen.

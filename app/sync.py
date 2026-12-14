@@ -84,16 +84,27 @@ def _wanted(fa, fb, include, exclude, log, both_ways):
         names = {decode_mutf7(n).lower() for n in (lg, fa.real.get(lg), fb.real.get(lg)) if n}
         return any(fnmatch.fnmatchcase(n, p) for n in names for p in pats)
 
-    def creatable(lg, f):
+    def conflict(lg, f, src):
+        """Why lg can't be created on f (None if it exists there or can be created)."""
+        if lg in f.real:
+            return None
         # a name part containing the target's delimiter would turn into a subfolder there
-        return lg in f.real or lg.startswith("\\") or not any(f.delim in p for p in lg.split("/"))
+        if not lg.startswith("\\") and any(f.delim in p for p in lg.split("/")):
+            return "enthält das Trennzeichen der anderen Seite"
+        # e.g. A has "Spam" (\Junk) and a plain "Junk", B's "Junk" is its \Junk: merging both into
+        # one real folder would make mails move back and forth
+        name = f.name_for(lg, src.real[lg], src.delim)
+        if any(n.lower() == name.lower() for n in f.real.values()):
+            return f"{decode_mutf7(name)} gibt es auf der anderen Seite schon als anderen Ordner"
+        return None
 
     ok = set()
     for lg in fa.real.keys() | fb.real.keys():
         if (inc and not match(lg, inc)) or match(lg, exc):
             continue
-        if not creatable(lg, fb) or (both_ways and not creatable(lg, fa)):
-            log(f"Ordner übersprungen: {decode_mutf7(lg)} enthält das Trennzeichen der anderen Seite")
+        why = conflict(lg, fb, fa) or (both_ways and conflict(lg, fa, fb))
+        if why:
+            log(f"Ordner übersprungen: {decode_mutf7(lg)} {why}")
             continue
         ok.add(lg)
     return ok & fa.real.keys(), ok & fb.real.keys()
