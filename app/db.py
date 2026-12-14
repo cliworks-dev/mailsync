@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,
     copied INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, moved INTEGER DEFAULT 0,
-    flags INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, log TEXT DEFAULT '');
+    flags INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, log TEXT DEFAULT '',
+    done INTEGER DEFAULT 0, total INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sync_state (
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, key TEXT NOT NULL,
     folder TEXT NOT NULL, flags TEXT NOT NULL, PRIMARY KEY (job_id, key));
@@ -45,6 +46,10 @@ def init():
     with connect() as c:
         c.execute("PRAGMA journal_mode = WAL")
         c.executescript(SCHEMA)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(runs)")}
+        for col in ("done", "total"):  # added later: upgrade databases created before
+            if col not in cols:
+                c.execute(f"ALTER TABLE runs ADD COLUMN {col} INTEGER DEFAULT 0")
 
 
 def rows(sql, *args):
@@ -107,3 +112,9 @@ def state_save(job_id, state, folders):
         c.executemany("INSERT INTO sync_state VALUES (?,?,?,?)",
                       [(job_id, k, f, " ".join(sorted(fl))) for k, (f, fl) in state.items()])
         c.executemany("INSERT INTO sync_folders VALUES (?,?)", [(job_id, f) for f in folders])
+
+
+if __name__ == "__main__":
+    # Watchtower pre-update hook (python -m app.db): exit 75 postpones the update while a run is active
+    import sys
+    sys.exit(75 if one("SELECT 1 FROM runs WHERE status='läuft'") else 0)

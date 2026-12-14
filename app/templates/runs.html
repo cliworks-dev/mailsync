@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% if runs|selectattr('status', 'equalto', 'läuft')|list %}<meta http-equiv="refresh" content="5">{% endif %}
 <div class="title-row">
   <div><h1>Verlauf</h1><p class="subtitle">{% if job %}{{ runs[0].name if runs else 'Job' }} · <a href="/runs">Alle Jobs anzeigen</a>{% else %}Die letzten 200 Läufe aller Jobs.{% endif %}</p></div>
 </div>
@@ -12,7 +13,7 @@
       <tr>
         <td><a href="/runs?job={{ r.job_id }}">{{ r.name }}</a></td>
         <td><a href="/runs/{{ r.id }}">{{ r.started }}</a></td>
-        <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
+        <td><span class="pill {{ r.status }}">{{ r.status }}{% if r.status == 'läuft' and r.total %} {{ 100 * r.done // r.total }} %{% endif %}</span></td>
         <td class="num">{{ r.copied }}</td><td class="num">{{ r.deleted }}</td><td class="num">{{ r.moved }}</td><td class="num">{{ r.flags }}</td><td class="num">{{ r.errors }}</td>
       </tr>
     {% endfor %}

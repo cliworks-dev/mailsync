@@ -48,7 +48,9 @@ Alle Daten liegen im Volume `/data` (SQLite).
 Die App gehört hinter einen Reverse Proxy mit HTTPS, wenn sie nicht nur im LAN erreichbar ist. Bitte nur einen Container bzw. Worker betreiben, weil der Scheduler im Webprozess läuft.
 
 ## Deployment mit Portainer
-`docker-compose.portainer.yml` als Stack anlegen. Bei jedem Push auf `main` testet GitHub Actions, baut das Image und lädt es nach `ghcr.io/cliworks-dev/mailsync:latest`. Der Watchtower-Container im Stack holt die neue Version innerhalb von 5 Minuten und startet MailSync neu. Ein Lauf, der dabei unterbrochen wird, steht im Verlauf als „abgebrochen“ und wird beim nächsten Mal ohne Datenverlust fortgesetzt.
+`docker-compose.portainer.yml` als Stack anlegen. Bei jedem Push auf `main` testet GitHub Actions, baut das Image und lädt es nach `ghcr.io/cliworks-dev/mailsync:latest`. Der Watchtower-Container im Stack holt die neue Version innerhalb von 5 Minuten und startet MailSync neu. Solange ein Lauf aktiv ist, wird das Update verschoben. Wird ein Lauf doch unterbrochen (z. B. durch einen Neustart des Hosts), steht er im Verlauf als „abgebrochen“ und wird beim nächsten Mal ohne Datenverlust fortgesetzt.
+
+Während eines Laufs zeigt die Lauf-Ansicht Fortschritt in Prozent, Zähler und Protokoll live an.
 
 ## Entwicklung
 ```bash

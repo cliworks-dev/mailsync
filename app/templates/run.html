@@ -1,10 +1,19 @@
 {% extends "base.html" %}
 {% block content %}
 {% if run %}
+{% if run.status == 'läuft' %}<meta http-equiv="refresh" content="3">{% endif %}
 <div class="title-row">
   <div><a href="/runs?job={{ run.job_id }}">‹ Verlauf</a><h1>{{ run.name }}</h1>
     <p class="subtitle"><span class="pill {{ run.status }}">{{ run.status }}</span> &nbsp;{{ run.started }} – {{ run.finished or 'läuft' }}</p></div>
 </div>
+{% if run.total %}
+<div class="progress">
+  <progress value="{{ run.done }}" max="{{ run.total }}"></progress>
+  <span>{{ (100 * run.done // run.total) }} % · {{ run.done }} von {{ run.total }} Aktionen</span>
+</div>
+{% elif run.status == 'läuft' %}
+<p class="subtitle">Ordner werden eingelesen …</p>
+{% endif %}
 <div class="stats">
   {% for v, l in [(run.copied, 'Kopiert'), (run.deleted, 'Gelöscht'), (run.moved, 'Verschoben'), (run.flags, 'Markierungen'), (run.errors, 'Fehler')] %}
   <div class="stat"><b>{{ v }}</b><span>{{ l }}</span></div>

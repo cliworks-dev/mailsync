@@ -269,6 +269,28 @@ def test_imap_parsing():
     assert imap.message_key(items[0][1], "99") == "<x@y>"
 
 
+def test_progress_reaches_total():
+    a, b = FakeMailbox(["INBOX", "Work"]), FakeMailbox(["INBOX"])
+    for i in range(5):
+        a.add("INBOX", f"p{i}")
+    a.add("Work", "w1")
+    seen = []
+    sync.run(new_job("mirror"), a, b, lambda m: None, lambda done, total, count: seen.append((done, total)))
+    assert seen[0] == (0, 6) and seen[-1] == (6, 6)
+    assert [d for d, _ in seen] == sorted(d for d, _ in seen)
+
+
+def test_watchtower_hook_postpones_during_run():
+    import subprocess
+    hook = lambda: subprocess.run([sys.executable, "-m", "app.db"], cwd=os.path.join(os.path.dirname(__file__), ".."),
+                                  env=os.environ).returncode
+    job = new_job("mirror")
+    assert hook() == 0
+    rid = db.run("INSERT INTO runs (job_id, started, status) VALUES (?,?,?)", job["id"], "x", "läuft")
+    assert hook() == 75
+    db.run("UPDATE runs SET status='ok' WHERE id=?", rid)
+
+
 def test_notify_only_on_change():
     from app.notify import should_notify
     assert should_notify(None, "fehler") and should_notify("ok", "blockiert")

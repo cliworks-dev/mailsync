@@ -156,6 +156,12 @@
     tbody tr:hover { background: var(--fill); }
     .scroll { overflow-x: auto; }
     pre { margin: 0; padding: 1rem 1.25rem; font: .8rem/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .progress { display: flex; align-items: center; gap: .8rem; margin-bottom: 1rem; }
+    .progress progress { flex: 1; height: 8px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 4px; background: var(--fill); overflow: hidden; }
+    .progress progress::-webkit-progress-bar { background: var(--fill); }
+    .progress progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; transition: width .4s; }
+    .progress progress::-moz-progress-bar { background: var(--accent); border-radius: 4px; }
+    .progress span { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: .6rem; margin-bottom: 1.5rem; }
     .stat { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: .9rem 1rem; }
     .stat b { display: block; font-size: 1.6rem; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }

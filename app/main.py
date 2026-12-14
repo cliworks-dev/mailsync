@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 import threading
+import time
 import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -124,16 +125,32 @@ def run_job(job_id):
         return
     run_id = db.run("INSERT INTO runs (job_id, started, status) VALUES (?,?,?)", job_id, now(), "läuft")
     lines = []
+    live = {"saved": 0.0, "done": 0, "total": 0, "count": {}}
+
+    def save(force=False):
+        """Write log, counters and progress while the run is going (at most every 2 s)."""
+        if not force and time.monotonic() - live["saved"] < 2:
+            return
+        live["saved"] = time.monotonic()
+        c = live["count"]
+        db.run("UPDATE runs SET copied=?, deleted=?, moved=?, flags=?, errors=?, done=?, total=?, log=? "
+               "WHERE id=?", c.get("copied", 0), c.get("deleted", 0), c.get("moved", 0), c.get("flags", 0),
+               c.get("errors", 0), live["done"], live["total"], "\n".join(lines[-5000:]), run_id)
 
     def out(msg):
         lines.append(f"{datetime.now():%H:%M:%S} {msg}")
         log.info("[%s] %s", job["name"], msg)
+        save()
+
+    def progress(done, total, count):
+        live.update(done=done, total=total, count=count)
+        save(done == total)
 
     status, count, boxes = "ok", {}, []
     try:
         boxes.append(connect(job["account_a"]))
         boxes.append(connect(job["account_b"]))
-        count = sync.run(dict(job), boxes[0], boxes[1], out)
+        count = sync.run(dict(job), boxes[0], boxes[1], out, progress)
         if count.get("errors"):
             status = "warnung"
         if job["allow_deletes_once"]:
@@ -150,9 +167,10 @@ def run_job(job_id):
             b.close()
         for l in locks:
             l.release()
-        db.run("UPDATE runs SET finished=?, status=?, copied=?, deleted=?, moved=?, flags=?, errors=?, log=? "
-               "WHERE id=?", now(), status, count.get("copied", 0), count.get("deleted", 0),
-               count.get("moved", 0), count.get("flags", 0), count.get("errors", 0),
+        count = count or live["count"]  # a run that failed midway still reports what it did
+        db.run("UPDATE runs SET finished=?, status=?, copied=?, deleted=?, moved=?, flags=?, errors=?, "
+               "done=?, total=?, log=? WHERE id=?", now(), status, count.get("copied", 0), count.get("deleted", 0),
+               count.get("moved", 0), count.get("flags", 0), count.get("errors", 0), live["done"], live["total"],
                "\n".join(lines[-5000:]), run_id)
         db.run("DELETE FROM runs WHERE job_id=? AND id NOT IN "
                "(SELECT id FROM runs WHERE job_id=? ORDER BY id DESC LIMIT ?)", job_id, job_id, KEEP_RUNS)
@@ -376,7 +394,7 @@ def job_reset(jid: int):
 @app.get("/runs")
 def runs(request: Request, job: int = 0):
     rows = db.rows("SELECT r.id, r.job_id, r.started, r.finished, r.status, r.copied, r.deleted, r.moved, "
-                   "r.flags, r.errors, j.name FROM runs r JOIN jobs j ON j.id=r.job_id "
+                   "r.flags, r.errors, r.done, r.total, j.name FROM runs r JOIN jobs j ON j.id=r.job_id "
                    "WHERE ?=0 OR r.job_id=? ORDER BY r.id DESC LIMIT 200", job, job)
     return page(request, "runs.html", runs=rows, job=job)
 

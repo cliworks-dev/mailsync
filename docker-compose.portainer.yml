@@ -10,6 +10,8 @@ services:
     restart: unless-stopped
     labels:
       com.centurylinklabs.watchtower.enable: "true"
+      # Update verschieben, solange ein Sync läuft (Exit 75), sonst würde er abgebrochen
+      com.centurylinklabs.watchtower.lifecycle.pre-update: "python -m app.db"
     ports:
       - "8000:8000"
     volumes:
@@ -39,6 +41,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_LIFECYCLE_HOOKS: "true"
       WATCHTOWER_POLL_INTERVAL: "300"
       WATCHTOWER_CLEANUP: "true"  # alte Images löschen
       TZ: Europe/Berlin

@@ -118,7 +118,7 @@ def _ensure(mb, f, lg, src_f, log):
         f.real[lg] = name
 
 
-def snapshot(mb, account_id, f, logicals):
+def snapshot(mb, account_id, f, logicals, log=lambda m: None):
     """-> {key: Msg} for all messages in the given logical folders. Uses the UID cache so only
     headers of new messages are fetched."""
     out = {}
@@ -129,6 +129,8 @@ def snapshot(mb, account_id, f, logicals):
         uv = mb.get_uidvalidity(real)  # folder is selected already -> no second SELECT
         cache = db.cache_load(account_id, real, uv)
         new = [u for u in flags if u not in cache]
+        if new:
+            log(f"Ordner {decode_mutf7(real)}: {len(new)} Mails einlesen")
         added = mb.fetch_keys(real, new) if new else {}
         removed = [u for u in cache if u not in flags]
         db.cache_update(account_id, real, uv, added, removed)
@@ -205,8 +207,9 @@ def actions_keys(actions, kind):
     return {x[2] for x in actions if x[0] == kind}
 
 
-def run(job, a, b, log):
-    """Run one sync of `job` between connected Mailboxes a and b. Returns counters."""
+def run(job, a, b, log, progress=lambda done, total, count: None):
+    """Run one sync of `job` between connected Mailboxes a and b. Returns counters.
+    progress(done, total, count) is called after every planned action."""
     mode = job["mode"]
     fa = Folders(a.list_folders())
     fb = Folders(b.list_folders())
@@ -226,15 +229,15 @@ def run(job, a, b, log):
                 _ensure(b, fb, lg, fa, log)
             else:
                 _ensure(a, fa, lg, fb, log)
-        sa = snapshot(a, job["account_a"], fa, wa)
-        sb = snapshot(b, job["account_b"], fb, wb)
+        sa = snapshot(a, job["account_a"], fa, wa, log)
+        sb = snapshot(b, job["account_b"], fb, wb, log)
         actions, new_state = plan_bidirectional(sa, sb, state)
         guard_base = len(state)
     else:
         for lg in sorted(wa):
             _ensure(b, fb, lg, fa, log)
-        sa = snapshot(a, job["account_a"], fa, wa)
-        sb = snapshot(b, job["account_b"], fb, wb | wa)
+        sa = snapshot(a, job["account_a"], fa, wa, log)
+        sb = snapshot(b, job["account_b"], fb, wb | wa, log)
         actions = plan_oneway(sa, sb, mirror=(mode == "mirror"))
         guard_base = len(sb)
 
@@ -247,6 +250,13 @@ def run(job, a, b, log):
     sides = {"a": (a, fa), "b": (b, fb)}
     other = {"a": "b", "b": "a"}
     failed = set()
+    done = 0
+    progress(done, len(actions), count)
+
+    def tick(n):
+        nonlocal done
+        done += n
+        progress(done, len(actions), count)
 
     def attempt(keys, what, fn):
         try:
@@ -256,6 +266,7 @@ def run(job, a, b, log):
             count["errors"] += 1
             failed.update(keys)
             log(f"FEHLER {what}: {e}")
+        tick(len(keys))  # folder deletes have no keys and are not part of the plan
 
     # copies
     for act in actions:
@@ -295,6 +306,7 @@ def run(job, a, b, log):
         if act[0] == "flags":
             _, side, key, msg, add, remove = act
             if key in moved:
+                tick(1)
                 continue  # next run applies the flags at the new location
             mb, f = sides[side]
             attempt([key], "flags", lambda mb=mb, f=f, msg=msg, add=add, remove=remove:
