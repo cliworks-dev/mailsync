@@ -14,7 +14,7 @@ import subprocess
 import zipfile
 import xml.etree.ElementTree as ET
 
-from .imap import message_key
+from .imap import decode_mutf7, encode_mutf7, message_key
 from .sync import Folders, snapshot
 
 # Apple Mail .emlx flag bits
@@ -239,14 +239,15 @@ def run(mb, account_id, base, uploads, work, log, progress=lambda done, total, c
     progress(done, total, c)
 
     f = Folders(mb.list_folders())
-    base_parts = [p for p in base.split("/") if p.strip()]
+    # logical names are in the server's encoding (modified UTF-7), like those from list_folders
+    base_parts = [encode_mutf7(p.replace(f.delim, "_")) for p in base.split("/") if p.strip()]
     known = {}  # logical folder -> keys already there
     for parts, kind, path in items:
-        lg = "/".join(base_parts + [p.replace(f.delim, "_").replace("/", "_") for p in parts]) or "INBOX"
+        lg = "/".join(base_parts + [encode_mutf7(p.replace(f.delim, "_").replace("/", "_")) for p in parts]) or "INBOX"
         if lg not in known:
             if lg not in f.real:
                 name = f.name_for(lg, None, None)
-                log(f"Ordner anlegen: {name}")
+                log(f"Ordner anlegen: {decode_mutf7(name)}")
                 mb.create_folder(name)
                 f.real[lg] = name
             known[lg] = set(snapshot(mb, account_id, f, {lg}))
@@ -272,7 +273,7 @@ def run(mb, account_id, base, uploads, work, log, progress=lambda done, total, c
                 except Exception as e:
                     c["errors"] += 1
                     if c["errors"] <= 20:
-                        log(f"FEHLER {f.real[lg]}: {e}")
+                        log(f"FEHLER {decode_mutf7(f.real[lg])}: {e}")
             progress(done, total, c)
     progress(total, total, c)
     for z in {path[0] for _, kind, path in items if kind == "olm"}:

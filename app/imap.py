@@ -26,6 +26,15 @@ def decode_mutf7(s):
     return re.sub(r"&([^-]*)-", dec, s)
 
 
+def encode_mutf7(s):
+    """IMAP folder name encoding (RFC 3501 modified UTF-7)."""
+    def enc(m):
+        if m.group() == "&":
+            return "&-"
+        return "&" + base64.b64encode(m.group().encode("utf-16-be")).decode().rstrip("=").replace("/", ",") + "-"
+    return re.sub(r"&|[^\x20-\x7e]+", enc, s)
+
+
 def quote(name):
     return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
