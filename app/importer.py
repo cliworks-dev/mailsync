@@ -1,14 +1,18 @@
-"""Import mail files into an IMAP account: Outlook .pst, Apple Mail (.mbox export or .emlx),
+"""Import mail files into an IMAP account: Outlook .pst, Outlook for Mac .olm, Apple Mail (.mbox export or .emlx),
 .mbox / Thunderbird folders, .eml, and .zip archives of those. Folder structure is kept below `base`.
 Messages already in the target folder (same Message-ID) are skipped, so re-importing is safe."""
+import datetime
+import email.message
 import email.parser
 import email.utils
+import hashlib
 import mailbox
 import os
 import plistlib
 import re
 import subprocess
 import zipfile
+import xml.etree.ElementTree as ET
 
 from .imap import message_key
 from .sync import Folders, snapshot
@@ -33,7 +37,7 @@ def _unwrap(d):
 def _expand(upload, work, log):
     """-> directory or file to scan for this upload."""
     name = os.path.basename(upload).lower()
-    if name.endswith(".zip"):
+    if name.endswith((".zip", ".olm")):  # .olm (Outlook for Mac) is a zip of XML files
         with zipfile.ZipFile(upload) as z:
             z.extractall(work)  # strips absolute paths and ".." from member names
         return _unwrap(work)
@@ -85,7 +89,10 @@ def collect(upload, work, log):
         rel = os.path.relpath(d, root)
         for name in sorted(files):
             path, low = os.path.join(d, name), name.lower()
-            if low.endswith(".partial.emlx"):
+            olm = rel.replace("\\", "/").split("/")
+            if "com.microsoft.__Messages" in olm and re.fullmatch(r"message_\d+\.xml", low):
+                items.append((olm[olm.index("com.microsoft.__Messages") + 1:], "olm", (path, work)))
+            elif low.endswith(".partial.emlx"):
                 partial += 1
             elif low.endswith(".emlx"):
                 items.append((_folder(rel), "emlx", path))
@@ -116,8 +123,65 @@ def _header_flags(raw):
     return {f for c, f in (("R", r"\Seen"), ("A", r"\Answered"), ("F", r"\Flagged")) if c in s}
 
 
+def _olm_addresses(e, tag):
+    return ", ".join(email.utils.formataddr((a.get("OPFContactEmailAddressName") or "",
+                                             a.get("OPFContactEmailAddressAddress") or ""))
+                     for a in e.findall(f"{tag}/emailAddress") if a.get("OPFContactEmailAddressAddress"))
+
+
+def _olm_message(e, root):
+    """Rebuild a MIME message from one Outlook for Mac <email> element."""
+    text = lambda tag: (e.findtext(tag) or "").strip()
+    m = email.message.EmailMessage()
+    for header, tag in (("From", "OPFMessageCopyFromAddresses"), ("To", "OPFMessageCopyToAddresses"),
+                        ("Cc", "OPFMessageCopyCCAddresses"), ("Bcc", "OPFMessageCopyBCCAddresses")):
+        if v := _olm_addresses(e, tag):
+            m[header] = v
+    if v := text("OPFMessageCopySubject"):
+        m["Subject"] = v
+    if v := text("OPFMessageCopySentTime") or text("OPFMessageCopyReceivedTime"):
+        try:  # stored without zone, in UTC
+            m["Date"] = email.utils.format_datetime(
+                datetime.datetime.fromisoformat(v[:19]).replace(tzinfo=datetime.timezone.utc))
+        except ValueError:
+            pass
+    if v := text("OPFMessageCopyMessageID"):
+        m["Message-ID"] = v if v.startswith("<") else f"<{v}>"
+    body, html = e.findtext("OPFMessageCopyBody") or "", e.findtext("OPFMessageCopyHTMLBody") or ""
+    m.set_content(body or ("" if html else " "))
+    if html:
+        if body:
+            m.add_alternative(html, subtype="html")
+        else:
+            m.set_content(html, subtype="html")
+    for a in e.findall("OPFMessageCopyAttachmentList/messageAttachment"):
+        # relative to the archive root (root): "Accounts/x/com.microsoft.__Attachments/..."
+        url = [p for p in (a.get("OPFAttachmentURL") or "").replace("\\", "/").split("/") if p not in ("", ".")]
+        file = os.path.realpath(os.path.join(root, *url))
+        if not url or not file.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(file):
+            continue
+        with open(file, "rb") as f:
+            data = f.read()
+        maintype, _, subtype = (a.get("OPFAttachmentContentType") or "application/octet-stream").partition("/")
+        m.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream",
+                         filename=a.get("OPFAttachmentName") or url[-1],
+                         cid=f"<{a.get('OPFAttachmentContentID')}>" if a.get("OPFAttachmentContentID") else None)
+    # fixed boundaries: same bytes on every import, so mails without Message-ID are still recognised
+    seed = hashlib.sha1(ET.tostring(e)).hexdigest()[:16]
+    for i, part in enumerate(p for p in m.walk() if p.is_multipart()):
+        part.set_boundary(f"olm-{seed}-{i}")
+    read = text("OPFMessageGetIsRead")
+    return bytes(m), (None if not read else {r"\Seen"} if read in ("1", "true") else set())
+
+
 def messages(kind, path):
     """Yield (raw bytes, flags or None, deleted)."""
+    if kind == "olm":
+        xml, root = path
+        for e in ET.parse(xml).getroot().iter("email"):
+            raw, flags = _olm_message(e, root)
+            yield raw, flags, False
+        return
     if kind == "mbox":
         box = mailbox.mbox(path, create=False)
         try:

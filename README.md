@@ -40,6 +40,7 @@ Wird bei einem Konto Server, Port oder Benutzer geändert, wird der Sync-Status 
 ## Import von Dateien
 Unter **Import** lassen sich Mail-Dateien in ein Konto übernehmen, die Ordnerstruktur landet unterhalb eines Zielordners (Standard `Import`):
 - **Outlook:** `.pst` (auch `.ost`) direkt hochladen. Umgewandelt wird mit `readpst` (im Image enthalten), nur Mails, keine Kontakte oder Termine.
+- **Outlook für Mac:** `.olm` (*Datei → Exportieren…*) direkt hochladen. Mails samt Anhängen und Gelesen-Status, keine Kontakte oder Termine.
 - **Apple Mail** (auch POP-Konten): Postfächer markieren, *Postfach → Postfach exportieren…*, den Export im Finder komprimieren und die `.zip` hochladen. Ein ZIP der Ordner aus `~/Library/Mail` (`.emlx`) geht auch, aber `.partial.emlx` (Anhänge getrennt gespeichert) werden übersprungen.
 - **Sonstige:** `.mbox`, Thunderbird-Ordner, `.eml`, einzeln oder als `.zip`.
 

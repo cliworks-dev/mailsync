@@ -50,7 +50,7 @@ class FakeMailbox:
         return {u: m[1] for u, m in self.f[folder].items()}
 
     def fetch_keys(self, folder, uids):
-        return {u: message_key(self.f[folder][u][0].split(b"\r\n\r\n")[0], "1") for u in uids}
+        return {u: message_key(self.f[folder][u][0].split(b"\r\n\r\n")[0], str(len(self.f[folder][u][0]))) for u in uids}
 
     def fetch_raw(self, folder, uid):
         raw, flags = self.f[folder][uid]
@@ -339,6 +339,56 @@ def test_import_apple_mail_mbox_thunderbird_eml():
 
     c = importer.run(b, job["account_b"], "Import", [z, tb, eml], os.path.join(d, "w2"), lambda m: None)
     assert c["copied"] == 0 and c["duplicates"] == 7  # re-import adds nothing
+
+
+def test_import_outlook_mac_olm():
+    import email
+    import email.policy
+    import zipfile
+    from app import importer
+    d = tempfile.mkdtemp()
+    open(os.path.join(d, "secret.txt"), "w").write("geheim")
+    acc = "Accounts/me@example.com/"
+    addr = '<emailAddress OPFContactEmailAddressAddress="{}" OPFContactEmailAddressName="{}"/>'
+    olm = os.path.join(d, "export.olm")
+    with zipfile.ZipFile(olm, "w") as zf:
+        zf.writestr(acc + "com.microsoft.__Messages/Inbox/message_00000.xml", f"""<?xml version="1.0"?><emails><email>
+            <OPFMessageCopyMessageID>olm1@example.com</OPFMessageCopyMessageID>
+            <OPFMessageCopySubject>Rechnung &#228;</OPFMessageCopySubject>
+            <OPFMessageCopySentTime>2022-05-26T17:55:40</OPFMessageCopySentTime>
+            <OPFMessageCopyFromAddresses>{addr.format("anna@example.com", "Anna")}</OPFMessageCopyFromAddresses>
+            <OPFMessageCopyToAddresses>{addr.format("me@example.com", "")}</OPFMessageCopyToAddresses>
+            <OPFMessageCopyBody>Hallo</OPFMessageCopyBody>
+            <OPFMessageCopyHTMLBody>&lt;p&gt;Hallo&lt;/p&gt;</OPFMessageCopyHTMLBody>
+            <OPFMessageGetIsRead>1</OPFMessageGetIsRead>
+            <OPFMessageCopyAttachmentList>
+              <messageAttachment OPFAttachmentURL="{acc}com.microsoft.__Attachments/r.pdf" OPFAttachmentName="r.pdf" OPFAttachmentContentType="application/pdf"/>
+              <messageAttachment OPFAttachmentURL="../../secret.txt" OPFAttachmentName="x.txt" OPFAttachmentContentType="text/plain"/>
+            </OPFMessageCopyAttachmentList></email></emails>""")
+        zf.writestr(acc + "com.microsoft.__Attachments/r.pdf", b"%PDF-1.4 test")
+        zf.writestr(acc + "com.microsoft.__Messages/Inbox/Projekte/message_00000.xml", """<emails><email>
+            <OPFMessageCopySubject>ohne ID</OPFMessageCopySubject>
+            <OPFMessageCopySentTime>2021-01-02T03:04:05</OPFMessageCopySentTime>
+            <OPFMessageCopyHTMLBody>&lt;b&gt;nur html&lt;/b&gt;</OPFMessageCopyHTMLBody>
+            <OPFMessageGetIsRead>0</OPFMessageGetIsRead></email></emails>""")
+        zf.writestr(acc + "Categories.xml", "<categories/>")
+
+    job = new_job("migrate")
+    b = FakeMailbox(["INBOX"])
+    c = importer.run(b, job["account_b"], "Import", [olm], os.path.join(d, "w"), lambda m: None)
+    assert c["copied"] == 2 and c["errors"] == 0
+    assert b.where("olm1@example.com") == {("Import/Inbox", frozenset({r"\Seen"}))}
+    raw = next(iter(b.f["Import/Inbox"].values()))[0]
+    m = email.message_from_bytes(raw, policy=email.policy.default)
+    assert m["Subject"] == "Rechnung ä" and m["From"] == "Anna <anna@example.com>"
+    assert m["Date"] == "Thu, 26 May 2022 17:55:40 +0000"
+    assert [p.get_filename() for p in m.iter_attachments()] == ["r.pdf"]  # ../secret.txt not read
+    assert m.get_body(("html",)).get_content().strip() == "<p>Hallo</p>"
+    sub = next(iter(b.f["Import/Inbox/Projekte"].values()))
+    assert sub[1] == set() and b"nur html" in sub[0]
+
+    c = importer.run(b, job["account_b"], "Import", [olm], os.path.join(d, "w2"), lambda m: None)
+    assert c["copied"] == 0 and c["duplicates"] == 2  # also the one without Message-ID
 
 
 def test_runs_table_upgrade_keeps_history():

@@ -13,7 +13,7 @@
     <div class="field"><label for="folder">Zielordner</label>
       <input id="folder" name="folder" value="Import" placeholder="leer = oberste Ebene"></div>
     <div class="field stack"><label for="files">Dateien</label>
-      <input id="files" type="file" name="files" multiple required accept=".pst,.ost,.zip,.mbox,.eml,.emlx"></div>
+      <input id="files" type="file" name="files" multiple required accept=".pst,.ost,.olm,.zip,.mbox,.eml,.emlx"></div>
   </div>
   <p class="group-note">Die Ordnerstruktur der Dateien wird unterhalb des Zielordners angelegt, z. B. <code>Import/Posteingang</code>.</p>
   {% if mirrored %}
@@ -26,6 +26,7 @@
 <p class="group-title" style="margin-top: 2rem">Unterstützte Dateien</p>
 <div class="group" style="max-width: 640px"><div class="row"><div class="main meta">
   <b>Outlook:</b> <code>.pst</code>-Datei direkt hochladen (Datei → Öffnen und exportieren → Importieren/Exportieren → In Datei exportieren).<br>
+  <b>Outlook für Mac:</b> <code>.olm</code>-Datei direkt hochladen (Datei → Exportieren…).<br>
   <b>Apple Mail (auch POP-Konten):</b> Postfächer markieren, Postfach → Postfach exportieren…, den Export-Ordner im Finder komprimieren und die <code>.zip</code> hochladen.
   Ein ZIP der Ordner aus <code>~/Library/Mail</code> geht auch, aber Mails, deren Anhänge Apple Mail getrennt speichert (<code>.partial.emlx</code>), werden dabei übersprungen.<br>
   <b>Sonstige:</b> <code>.mbox</code>, Thunderbird-Ordner und <code>.eml</code>, einzeln oder als <code>.zip</code>.<br>
