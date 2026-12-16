@@ -15,12 +15,19 @@ Mails werden über ihre `Message-ID` zugeordnet. Spezialordner (Gesendet, Papier
 
 Beim ersten Zwei-Wege-Lauf werden beide Postfächer zusammengeführt, dabei wird nichts gelöscht. Gibt es einen Konflikt (dieselbe Mail ist auf beiden Seiten in verschiedenen Ordnern), gewinnt A.
 
-## Start
+## Installation
+Fertiges Image von `ghcr.io/cliworks-dev/mailsync`. Updates kommen automatisch über den mitgelieferten Watchtower-Container (alle 5 Minuten geprüft, nie während eines laufenden Syncs).
 ```bash
-cp .env.example .env    # ADMIN_PASSWORD setzen
-docker compose up -d --build
+mkdir mailsync && cd mailsync
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/cliworks-dev/mailsync/main/docker-compose.portainer.yml
+echo "ADMIN_PASSWORD=$(openssl rand -base64 18)" > .env && cat .env
+docker compose up -d
 ```
-Dann http://localhost:8000 öffnen und als `admin` anmelden.
+In Portainer stattdessen den Inhalt von [`docker-compose.portainer.yml`](docker-compose.portainer.yml) als Stack einfügen und `ADMIN_PASSWORD` unter „Environment variables“ setzen.
+
+Dann http://localhost:8000 öffnen und als `admin` anmelden. Den Ordner bzw. das Volume `mailsync-data` sichern: Darin liegen die Datenbank und `secret.key`, ohne den die gespeicherten Passwörter nicht mehr lesbar sind.
+
+Selbst bauen statt Image ziehen: Repo klonen, `cp .env.example .env`, `docker compose up -d --build`.
 
 1. Unter **Konten** beide Postfächer anlegen (IMAP-Server, Port, SSL/STARTTLS, Benutzer, Passwort bzw. App-Passwort bei Gmail/Outlook) und „Testen“ klicken.
 2. Unter **Jobs** einen Job anlegen. Zeitplan: manuell, alle N Minuten (für Zwei-Wege-Sync z. B. `1`) oder ein Cron-Ausdruck (`0 3 * * *` = täglich um 3 Uhr).

@@ -3,6 +3,7 @@ name: docker
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']  # Doku-Änderungen lösen kein Update aus
   workflow_dispatch:
 
 jobs:
