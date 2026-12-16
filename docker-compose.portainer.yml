@@ -16,6 +16,8 @@ services:
       - "8000:8000"
     volumes:
       - mailsync-data:/data
+      # Große Import-Dateien (.olm, .pst …) hier auf dem Host ablegen; MailSync liest sie nur
+      - ${IMPORT_PATH:-/srv/mailsync/import}:/import:ro
     environment:
       ADMIN_USER: admin
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD setzen}

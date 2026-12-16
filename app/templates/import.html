@@ -12,9 +12,14 @@
       <select id="account" name="account" required>{% for a in accounts %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
     <div class="field"><label for="folder">Zielordner</label>
       <input id="folder" name="folder" value="Import" placeholder="leer = oberste Ebene"></div>
-    <div class="field stack"><label for="files">Dateien</label>
-      <input id="files" type="file" name="files" multiple required accept=".pst,.ost,.olm,.zip,.mbox,.eml,.emlx"></div>
+    {% for name, size in sources.items() %}
+    <label class="field" style="justify-content: space-between; cursor: pointer"><span><input type="checkbox" name="source" value="{{ name }}"> {{ name }}</span><span class="meta">{{ size }}</span></label>
+    {% endfor %}
+    <div class="field stack"><label for="files">{{ 'Oder hochladen' if sources else 'Dateien hochladen' }}</label>
+      <input id="files" type="file" name="files" multiple accept=".pst,.ost,.olm,.zip,.mbox,.eml,.emlx"></div>
   </div>
+  <p class="group-note">Große Dateien (ab ca. 1 GB) besser nicht hochladen, sondern auf dem Server in den Import-Ordner legen
+    (im Container <code>{{ source_dir }}</code>, siehe <code>IMPORT_PATH</code> im Stack). Sie erscheinen dann hier zur Auswahl. Ordner, z. B. ein entpackter Apple-Mail-Export, gehen auch.</p>
   <p class="group-note">Die Ordnerstruktur der Dateien wird unterhalb des Zielordners angelegt, z. B. <code>Import/Posteingang</code>.</p>
   {% if mirrored %}
   <div class="banner err" role="alert">Achtung: {{ mirrored|join(', ') }} {{ 'ist Ziel' if mirrored|length == 1 else 'sind Ziele' }} eines Spiegeln-Jobs.

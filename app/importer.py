@@ -37,7 +37,7 @@ def _unwrap(d):
 def _expand(upload, work, log):
     """-> directory or file to scan for this upload."""
     name = os.path.basename(upload).lower()
-    if name.endswith((".zip", ".olm")):  # .olm (Outlook for Mac) is a zip of XML files
+    if name.endswith(".zip"):
         with zipfile.ZipFile(upload) as z:
             z.extractall(work)  # strips absolute paths and ".." from member names
         return _unwrap(work)
@@ -78,6 +78,14 @@ def collect(upload, work, log):
     root = _expand(upload, work, log)
     if os.path.isfile(root):
         name = os.path.basename(root)
+        if name.lower().endswith(".olm"):  # Outlook for Mac: a zip of XML files, read in place (can be huge)
+            z = zipfile.ZipFile(root)
+            items = []
+            for m in z.namelist():
+                parts = m.split("/")
+                if "com.microsoft.__Messages" in parts and re.fullmatch(r"message_\d+\.xml", parts[-1]):
+                    items.append((parts[parts.index("com.microsoft.__Messages") + 1:-1], "olm", (z, m)))
+            return sorted(items, key=lambda i: i[2][1]), 0
         if name.lower().endswith((".eml", ".emlx")):
             return [([], "emlx" if name.lower().endswith(".emlx") else "eml", root)], 0
         if _is_mbox(root):
@@ -89,10 +97,7 @@ def collect(upload, work, log):
         rel = os.path.relpath(d, root)
         for name in sorted(files):
             path, low = os.path.join(d, name), name.lower()
-            olm = rel.replace("\\", "/").split("/")
-            if "com.microsoft.__Messages" in olm and re.fullmatch(r"message_\d+\.xml", low):
-                items.append((olm[olm.index("com.microsoft.__Messages") + 1:], "olm", (path, work)))
-            elif low.endswith(".partial.emlx"):
+            if low.endswith(".partial.emlx"):
                 partial += 1
             elif low.endswith(".emlx"):
                 items.append((_folder(rel), "emlx", path))
@@ -129,7 +134,7 @@ def _olm_addresses(e, tag):
                      for a in e.findall(f"{tag}/emailAddress") if a.get("OPFContactEmailAddressAddress"))
 
 
-def _olm_message(e, root):
+def _olm_message(e, z):
     """Rebuild a MIME message from one Outlook for Mac <email> element."""
     text = lambda tag: (e.findtext(tag) or "").strip()
     m = email.message.EmailMessage()
@@ -155,16 +160,14 @@ def _olm_message(e, root):
         else:
             m.set_content(html, subtype="html")
     for a in e.findall("OPFMessageCopyAttachmentList/messageAttachment"):
-        # relative to the archive root (root): "Accounts/x/com.microsoft.__Attachments/..."
-        url = [p for p in (a.get("OPFAttachmentURL") or "").replace("\\", "/").split("/") if p not in ("", ".")]
-        file = os.path.realpath(os.path.join(root, *url))
-        if not url or not file.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(file):
+        url = a.get("OPFAttachmentURL") or ""  # member of the same archive
+        try:
+            data = z.read(url)
+        except KeyError:
             continue
-        with open(file, "rb") as f:
-            data = f.read()
         maintype, _, subtype = (a.get("OPFAttachmentContentType") or "application/octet-stream").partition("/")
         m.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream",
-                         filename=a.get("OPFAttachmentName") or url[-1],
+                         filename=a.get("OPFAttachmentName") or url.rsplit("/", 1)[-1],
                          cid=f"<{a.get('OPFAttachmentContentID')}>" if a.get("OPFAttachmentContentID") else None)
     # fixed boundaries: same bytes on every import, so mails without Message-ID are still recognised
     seed = hashlib.sha1(ET.tostring(e)).hexdigest()[:16]
@@ -177,9 +180,9 @@ def _olm_message(e, root):
 def messages(kind, path):
     """Yield (raw bytes, flags or None, deleted)."""
     if kind == "olm":
-        xml, root = path
-        for e in ET.parse(xml).getroot().iter("email"):
-            raw, flags = _olm_message(e, root)
+        z, member = path
+        for e in ET.fromstring(z.read(member)).iter("email"):
+            raw, flags = _olm_message(e, z)
             yield raw, flags, False
         return
     if kind == "mbox":
@@ -272,5 +275,7 @@ def run(mb, account_id, base, uploads, work, log, progress=lambda done, total, c
                         log(f"FEHLER {f.real[lg]}: {e}")
             progress(done, total, c)
     progress(total, total, c)
+    for z in {path[0] for _, kind, path in items if kind == "olm"}:
+        z.close()
     log(f"Fertig: {c['copied']} importiert, {c.get('duplicates', 0)} schon vorhanden, {c['errors']} Fehler")
     return c

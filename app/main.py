@@ -55,6 +55,20 @@ MODES = {
 }
 KEEP_RUNS = 500
 IMPORT_DIR = os.path.join(db.DATA_DIR, "imports")
+SOURCE_DIR = os.environ.get("IMPORT_SOURCE", "/import")  # files placed on the host, read-only mount
+
+
+def import_sources():
+    """Files and folders in SOURCE_DIR: {name: size text}."""
+    if not os.path.isdir(SOURCE_DIR):
+        return {}
+    out = {}
+    for n in sorted(os.listdir(SOURCE_DIR), key=str.lower):
+        path = os.path.join(SOURCE_DIR, n)
+        if not n.startswith("."):
+            size = os.path.getsize(path) if os.path.isfile(path) else None
+            out[n] = "Ordner" if size is None else f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB"
+    return out
 
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
 templates.env.globals["MODES"] = MODES
@@ -455,6 +469,7 @@ def import_form(request: Request, err: str = ""):
     mirrored = db.rows("SELECT DISTINCT a.name FROM jobs j JOIN accounts a ON a.id=j.account_b "
                        "WHERE j.mode='mirror'")
     return page(request, "import.html", err=err, mirrored=[m["name"] for m in mirrored],
+                sources=import_sources(), source_dir=SOURCE_DIR,
                 accounts=db.rows("SELECT id, name FROM accounts ORDER BY name"))
 
 
@@ -462,14 +477,16 @@ def import_form(request: Request, err: str = ""):
 async def import_upload(request: Request):
     f = await request.form()
     files = [x for x in f.getlist("files") if getattr(x, "filename", "")]
+    available = import_sources()  # only names listed there: no paths from the form
+    picked = [n for n in f.getlist("source") if n in available]
     acc = db.one("SELECT id, name FROM accounts WHERE id=?", int(f.get("account") or 0))
-    if not acc or not files:
+    if not acc or not (files or picked):
         return back("/import", err="Bitte Zielkonto und mindestens eine Datei wählen")
     base = "/".join(p.strip() for p in f.get("folder", "").split("/") if p.strip())
-    names = ", ".join(x.filename for x in files)
+    names = ", ".join(picked + [x.filename for x in files])
     r = RunLog(None, f"Import {names[:60]}", f"Import: {names[:80]} → {acc['name']}/{base}")
     work = os.path.join(IMPORT_DIR, str(r.id))
-    uploads = []
+    uploads = [os.path.join(SOURCE_DIR, n) for n in picked]  # used in place, never changed
     for i, x in enumerate(files):  # own directory per file: same names must not overwrite each other
         d = os.path.join(work, "up", str(i))
         os.makedirs(d)
@@ -477,6 +494,6 @@ async def import_upload(request: Request):
         with open(path, "wb") as out:
             await asyncio.to_thread(shutil.copyfileobj, x.file, out, 1 << 20)
         uploads.append(path)
-    r.out(f"{len(uploads)} Datei(en) hochgeladen, Ziel: {acc['name']} / {base or '(oberste Ebene)'}")
+    r.out(f"{len(uploads)} Datei(en), Ziel: {acc['name']} / {base or '(oberste Ebene)'}")
     scheduler.add_job(run_import, args=[r, acc["id"], base, uploads, work])  # extracts to work/x<n>
     return back(f"/runs/{r.id}")

@@ -363,7 +363,7 @@ def test_import_outlook_mac_olm():
             <OPFMessageGetIsRead>1</OPFMessageGetIsRead>
             <OPFMessageCopyAttachmentList>
               <messageAttachment OPFAttachmentURL="{acc}com.microsoft.__Attachments/r.pdf" OPFAttachmentName="r.pdf" OPFAttachmentContentType="application/pdf"/>
-              <messageAttachment OPFAttachmentURL="../../secret.txt" OPFAttachmentName="x.txt" OPFAttachmentContentType="text/plain"/>
+              <messageAttachment OPFAttachmentURL="../secret.txt" OPFAttachmentName="x.txt" OPFAttachmentContentType="text/plain"/>
             </OPFMessageCopyAttachmentList></email></emails>""")
         zf.writestr(acc + "com.microsoft.__Attachments/r.pdf", b"%PDF-1.4 test")
         zf.writestr(acc + "com.microsoft.__Messages/Inbox/Projekte/message_00000.xml", """<emails><email>
@@ -377,6 +377,7 @@ def test_import_outlook_mac_olm():
     b = FakeMailbox(["INBOX"])
     c = importer.run(b, job["account_b"], "Import", [olm], os.path.join(d, "w"), lambda m: None)
     assert c["copied"] == 2 and c["errors"] == 0
+    assert not os.path.exists(os.path.join(d, "w"))  # read in place, nothing extracted
     assert b.where("olm1@example.com") == {("Import/Inbox", frozenset({r"\Seen"}))}
     raw = next(iter(b.f["Import/Inbox"].values()))[0]
     m = email.message_from_bytes(raw, policy=email.policy.default)

@@ -48,7 +48,9 @@ Der Import läuft wie ein Job im Verlauf (Fortschritt, Protokoll, Benachrichtigu
 
 Achtung: Ist das Zielkonto Ziel eines **Spiegeln**-Jobs, löscht dessen nächster Lauf die importierten Mails wieder. Den Zielordner dort ausschließen oder ein anderes Konto wählen.
 
-Große Dateien laufen durch den Browser-Upload; ein Reverse Proxy davor braucht ein passendes Upload-Limit (z. B. `client_max_body_size 0;` bei nginx).
+**Große Dateien** (z. B. eine 14-GB-`.olm`) nicht hochladen, sondern auf dem Host in den Import-Ordner legen (Standard `/srv/mailsync/import`, änderbar über `IMPORT_PATH` im Stack). Er ist schreibgeschützt nach `/import` eingebunden, die Dateien erscheinen auf der Import-Seite zur Auswahl und werden ohne Kopie gelesen; `.olm` auch ohne Entpacken. Ordner (z. B. ein entpackter Apple-Mail-Export) gehen ebenfalls. Danach kann die Datei aus dem Ordner gelöscht werden.
+
+Für Browser-Uploads braucht ein Reverse Proxy ein passendes Upload-Limit (z. B. `client_max_body_size 0;` bei nginx).
 
 ## Konfiguration (Umgebungsvariablen)
 | Variable | Bedeutung |

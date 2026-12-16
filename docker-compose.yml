@@ -7,6 +7,7 @@ services:
       - "8000:8000"
     volumes:
       - mailsync-data:/data
+      - ./import:/import:ro  # große Import-Dateien hier ablegen
     environment:
       ADMIN_USER: admin
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD in .env setzen}
