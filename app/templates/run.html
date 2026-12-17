@@ -1,11 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
 {% if run %}
-{% if run.status == 'läuft' %}<meta http-equiv="refresh" content="3">{% endif %}
+{% if run.status in ('läuft', 'pausiert') %}<meta http-equiv="refresh" content="3">{% endif %}
 <div class="title-row">
   <div><a href="/runs{{ '?job=%d' % run.job_id if run.job_id }}">‹ Verlauf</a><h1>{{ run.name }}</h1>
     <p class="subtitle"><span class="pill {{ run.status }}">{{ run.status }}</span> &nbsp;{{ run.started }} – {{ run.finished or 'läuft' }}</p></div>
+  <div class="actions">
+    {% if run.status == 'läuft' %}
+    <form method="post" action="/runs/{{ run.id }}/pause" class="inline"><button>⏸ Pausieren</button></form>
+    {% elif run.status == 'pausiert' %}
+    <form method="post" action="/runs/{{ run.id }}/resume" class="inline"><button class="primary">▶ Fortsetzen</button></form>
+    {% endif %}
+    {% if run.status in ('läuft', 'pausiert') %}
+    <form method="post" action="/runs/{{ run.id }}/stop" class="inline" onsubmit="return confirm('Lauf beenden? Was schon übertragen ist, bleibt erhalten.')"><button>■ Beenden</button></form>
+    {% elif restart is none %}
+    <form method="post" action="/runs/{{ run.id }}/restart" class="inline"><button class="primary">↻ Neu starten</button></form>
+    {% endif %}
+  </div>
 </div>
+{% if restart %}<p class="group-note">Neu starten nicht möglich: {{ restart }}</p>{% endif %}
 {% if run.total %}
 <div class="progress">
   <progress value="{{ run.done }}" max="{{ run.total }}"></progress>

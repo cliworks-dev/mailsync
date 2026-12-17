@@ -59,7 +59,7 @@
     .row .main { flex: 1; min-width: 0; }
     .row .name { font-weight: 600; letter-spacing: -.015em; }
     .row .meta { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
-    .row .actions { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; }
+    .row .actions, .title-row .actions { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; }
     .empty { padding: 2.5rem 1rem; text-align: center; color: var(--muted); }
 
     /* buttons: feedback on press, not release */
@@ -104,6 +104,7 @@
     .pill.warnung, .pill.blockiert { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
     .pill.fehler, .pill.abgebrochen { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
     .pill.läuft { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+    .pill.pausiert { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
     .pill.läuft::before { animation: pulse 1.2s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .3; } }
     .tag { font-size: .75rem; color: var(--muted); background: var(--fill); padding: .1rem .5rem; border-radius: 6px; }

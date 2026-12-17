@@ -377,11 +377,14 @@ def test_import_outlook_mac_olm():
             <OPFMessageCopyToAddresses>{addr.format("müller@bücher.de", "Jürgen, M.")}</OPFMessageCopyToAddresses>
             </email></emails>""")
         zf.writestr(acc + "com.microsoft.__Messages/Inbox/message_00001.xml", "<emails><email>kaputt")
+        zf.writestr(acc + "com.microsoft.__Messages/Gel\u00e4ste/message_00000.xml",  # NFC here, NFD on the server
+                    "<emails><email><OPFMessageCopyMessageID>olm4@x</OPFMessageCopyMessageID></email></emails>")
 
     job = new_job("migrate")
-    b = FakeMailbox(["INBOX"])
+    b = FakeMailbox(["INBOX", "Import/Gela&Awg-ste"])  # "Geläste" in NFD, as written by a Mac client
     c = importer.run(b, job["account_b"], "Import", [olm], os.path.join(d, "w"), lambda m: None)
-    assert c["copied"] == 3 and c["errors"] == 1  # the broken XML is one error, the rest goes on
+    assert b.where("olm4@x") == {("Import/Gela&Awg-ste", frozenset({r"\Seen"}))}  # existing folder, no CREATE
+    assert c["copied"] == 4 and c["errors"] == 1  # the broken XML is one error, the rest goes on
     to = email.message_from_bytes(next(iter(b.f["Import/Gel&APY-schte Elemente"].values()))[0], policy=email.policy.default)["To"]
     assert to == '"Jürgen, M." <müller@bücher.de>' and to.addresses[0].display_name == "Jürgen, M."
     assert b.where("olm3@example.com") == {("Import/Gel&APY-schte Elemente", frozenset({r"\Seen"}))}  # IMAP UTF-7
@@ -397,7 +400,7 @@ def test_import_outlook_mac_olm():
     assert sub[1] == set() and b"nur html" in sub[0]
 
     c = importer.run(b, job["account_b"], "Import", [olm], os.path.join(d, "w2"), lambda m: None)
-    assert c["copied"] == 0 and c["errors"] == 1 and c["duplicates"] == 3  # also the one without Message-ID
+    assert c["copied"] == 0 and c["errors"] == 1 and c["duplicates"] == 4  # also the one without Message-ID
 
 
 def test_runs_table_upgrade_keeps_history():
@@ -437,3 +440,28 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_pause_resume_and_stop_a_run():
+    import threading
+    import time
+    os.environ.setdefault("ADMIN_PASSWORD", "x")
+    from app import main
+    r = main.RunLog(None, "t", "Test")
+    main.CONTROL[r.id] = "pause"
+    t = threading.Thread(target=r.progress, args=(1, 10, {}))
+    t.start()
+    time.sleep(0.3)
+    assert t.is_alive() and db.one("SELECT status FROM runs WHERE id=?", r.id)["status"] == "pausiert"
+    main.CONTROL.pop(r.id)  # resume
+    t.join(3)
+    assert not t.is_alive()
+    r.out("weiter")  # no exception: running again
+    main.CONTROL[r.id] = "stop"
+    try:
+        r.progress(2, 10, {})
+        assert False, "should have stopped"
+    except main.Stopped:
+        pass
+    assert r.id not in main.CONTROL
+    assert "Pausiert" in r.lines[0] and "Fortgesetzt" in r.lines[1] and "beendet" in r.lines[-1]

@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -54,7 +55,9 @@ MODES = {
     "bidirectional": "Zwei-Wege-Sync (A ↔ B)",
 }
 KEEP_RUNS = 500
-IMPORT_DIR = os.path.join(db.DATA_DIR, "imports")
+IMPORT_DIR = os.path.join(db.DATA_DIR, "imports")  # work/<run id>: extracted files, removed after each run
+UPLOAD_DIR = os.path.join(IMPORT_DIR, "uploads")  # uploads/<run id>: kept until an import of them succeeds
+KEEP_UPLOADS_DAYS = 7
 SOURCE_DIR = os.environ.get("IMPORT_SOURCE", "/import")  # files placed on the host, read-only mount
 
 
@@ -77,8 +80,12 @@ scheduler = BackgroundScheduler(job_defaults={"max_instances": 1, "coalesce": Tr
 
 @asynccontextmanager
 async def lifespan(app):
-    db.run("UPDATE runs SET status='abgebrochen', finished=? WHERE status='läuft'", now())
-    shutil.rmtree(IMPORT_DIR, ignore_errors=True)  # uploads of imports interrupted by a restart
+    db.run("UPDATE runs SET status='abgebrochen', finished=? WHERE status IN ('läuft', 'pausiert')", now())
+    shutil.rmtree(os.path.join(IMPORT_DIR, "work"), ignore_errors=True)  # left by imports cut off by a restart
+    if os.path.isdir(UPLOAD_DIR):  # uploads of failed imports stay for "Neu starten", but not forever
+        for d in os.listdir(UPLOAD_DIR):
+            if time.time() - os.path.getmtime(os.path.join(UPLOAD_DIR, d)) > KEEP_UPLOADS_DAYS * 86400:
+                shutil.rmtree(os.path.join(UPLOAD_DIR, d), ignore_errors=True)
     scheduler.start()
     for j in db.rows("SELECT id FROM jobs"):
         schedule(j["id"])
@@ -133,23 +140,59 @@ def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+class Stopped(BaseException):
+    """Raised inside a run when the user ends it. BaseException: the per-mail `except Exception`
+    handlers in sync and importer must not swallow it."""
+
+
+CONTROL = {}  # run id -> "pause" / "stop", set from the web, read by the run's thread
+
+
 class RunLog:
-    """A row in runs whose log, counters and progress are saved while the work is going (at most every 2 s)."""
+    """A row in runs whose log, counters and progress are saved while the work is going (at most every 2 s).
+    Pausing and ending take effect at the next log line or progress step, i.e. between two mails."""
 
-    def __init__(self, job_id, name, title=None):
+    def __init__(self, job_id, name, title=None, params=None):
         self.name, self.job_id = name, job_id
-        self.id = db.run("INSERT INTO runs (job_id, title, started, status) VALUES (?,?,?,?)",
-                         job_id, title, now(), "läuft")
+        self.id = db.run("INSERT INTO runs (job_id, title, started, status, params) VALUES (?,?,?,?,?)",
+                         job_id, title, now(), "läuft", json.dumps(params) if params else None)
         self.lines, self.count, self.done, self.total, self.saved = [], {}, 0, 0, 0.0
+        self.boxes = []  # open mailboxes, kept alive while paused
 
-    def out(self, msg):
+    def _line(self, msg):
         self.lines.append(f"{datetime.now():%H:%M:%S} {msg}")
         log.info("[%s] %s", self.name, msg)
+
+    def check(self):
+        if CONTROL.get(self.id) == "pause":
+            self._line("Pausiert")
+            self.save(force=True, status="pausiert")
+            idle = time.monotonic()
+            while CONTROL.get(self.id) == "pause":
+                time.sleep(1)
+                if time.monotonic() - idle > 60:  # servers drop idle connections after ~30 min
+                    idle = time.monotonic()
+                    for b in self.boxes:
+                        try:
+                            b.c.noop()
+                        except Exception:
+                            pass
+            if CONTROL.get(self.id) != "stop":
+                self._line("Fortgesetzt")
+                self.save(force=True)
+        if CONTROL.pop(self.id, None) == "stop":
+            self._line("Vom Benutzer beendet")
+            raise Stopped()
+
+    def out(self, msg):
+        self._line(msg)
         self.save()
+        self.check()
 
     def progress(self, done, total, count):
         self.done, self.total, self.count = done, total, count
         self.save(done == total)
+        self.check()
 
     def save(self, force=False, finished=None, status="läuft"):
         if not force and time.monotonic() - self.saved < 2:
@@ -166,6 +209,7 @@ class RunLog:
         self.lines.append(traceback.format_exc())
 
     def finish(self, status, count=None):
+        CONTROL.pop(self.id, None)
         if count:  # else keep the live counters: a run that failed midway still reports what it did
             self.count = count
         self.save(force=True, finished=now(), status=status)
@@ -186,6 +230,7 @@ def run_job(job_id):
     r = RunLog(job_id, job["name"])
     status, count, boxes = "ok", {}, []
     try:
+        r.boxes = boxes
         boxes.append(connect(job["account_a"]))
         boxes.append(connect(job["account_b"]))
         count = sync.run(dict(job), boxes[0], boxes[1], r.out, r.progress)
@@ -193,6 +238,8 @@ def run_job(job_id):
             status = "warnung"
         if job["allow_deletes_once"]:
             db.run("UPDATE jobs SET allow_deletes_once=0 WHERE id=?", job_id)
+    except Stopped:
+        status = "abgebrochen"
     except sync.SafetyError as e:
         status = "blockiert"
         r.out(str(e))
@@ -209,7 +256,8 @@ def run_job(job_id):
                "(SELECT id FROM runs WHERE job_id=? ORDER BY id DESC LIMIT ?)", job_id, job_id, KEEP_RUNS)
 
 
-def run_import(r, account_id, base, uploads, work):
+def run_import(r, account_id, base, uploads):
+    work = os.path.join(IMPORT_DIR, "work", str(r.id))
     lock = _account_locks([account_id])[0]
     if not lock.acquire(blocking=False):  # never write into an account while a sync job works on it
         r.out("Warte, bis der laufende Sync dieses Kontos fertig ist …")
@@ -217,9 +265,12 @@ def run_import(r, account_id, base, uploads, work):
     status, count, mb = "ok", {}, None
     try:
         mb = connect(account_id)
+        r.boxes = [mb]
         count = importer.run(mb, account_id, base, uploads, work, r.out, r.progress)
         if count.get("errors") or count.get("skipped"):
             status = "warnung"
+    except Stopped:
+        status = "abgebrochen"
     except Exception as e:
         status = "fehler"
         r.fail(e)
@@ -227,8 +278,19 @@ def run_import(r, account_id, base, uploads, work):
         if mb:
             mb.close()
         lock.release()
-        shutil.rmtree(work, ignore_errors=True)  # uploads can be gigabytes
+        shutil.rmtree(work, ignore_errors=True)  # extracted files can be gigabytes
+        if status == "ok":  # uploads are only needed to try again
+            for d in {os.path.dirname(os.path.dirname(p)) for p in uploads if p.startswith(UPLOAD_DIR + os.sep)}:
+                shutil.rmtree(d, ignore_errors=True)
         r.finish(status, count)
+
+
+def start_import(account, base, uploads, names):
+    r = RunLog(None, f"Import {names[:60]}", f"Import: {names[:80]} → {account['name']}/{base}",
+               {"account": account["id"], "base": base, "files": uploads, "names": names})
+    r.out(f"{len(uploads)} Datei(en), Ziel: {account['name']} / {base or '(oberste Ebene)'}")
+    scheduler.add_job(run_import, args=[r, account["id"], base, uploads])
+    return r.id
 
 
 def notify_run(r, status):
@@ -457,9 +519,50 @@ def runs(request: Request, job: int = 0):
 
 @app.get("/runs/{rid}")
 def run_detail(request: Request, rid: int):
-    return page(request, "run.html", run=db.one(
-        "SELECT r.*, COALESCE(j.name, r.title) AS name FROM runs r LEFT JOIN jobs j ON j.id=r.job_id "
-        "WHERE r.id=?", rid))
+    r = db.one("SELECT r.*, COALESCE(j.name, r.title) AS name FROM runs r LEFT JOIN jobs j ON j.id=r.job_id "
+               "WHERE r.id=?", rid)
+    return page(request, "run.html", run=r, restart=r and restart_problem(r))
+
+
+def restart_problem(r):
+    """None if the run can be started again, else why not ('' = nothing to say, e.g. still running)."""
+    if r["status"] in ("läuft", "pausiert"):
+        return ""
+    if r["job_id"] is not None:
+        return None
+    p = json.loads(r["params"] or "null")
+    if not p:
+        return ""  # import from an older version
+    if not db.one("SELECT 1 FROM accounts WHERE id=?", p["account"]):
+        return "Das Zielkonto gibt es nicht mehr."
+    if not all(os.path.exists(f) for f in p["files"]):
+        return "Die Dateien sind nicht mehr da (hochgeladene werden nach einem erfolgreichen Import bzw. nach " \
+               f"{KEEP_UPLOADS_DAYS} Tagen gelöscht). Bitte neu hochladen."
+    return None
+
+
+@app.post("/runs/{rid}/restart")
+def run_restart(rid: int):
+    r = db.one("SELECT * FROM runs WHERE id=?", rid)
+    if not r or restart_problem(r) is not None:
+        return back(f"/runs/{rid}", err="Dieser Lauf kann nicht neu gestartet werden")
+    if r["job_id"] is not None:
+        scheduler.add_job(run_job, args=[r["job_id"]])
+        return back(f"/runs?job={r['job_id']}", msg="Job gestartet")
+    p = json.loads(r["params"])
+    acc = db.one("SELECT id, name FROM accounts WHERE id=?", p["account"])
+    return back(f"/runs/{start_import(acc, p['base'], p['files'], p['names'])}")
+
+
+@app.post("/runs/{rid}/{action}")
+def run_control(rid: int, action: str):
+    r = db.one("SELECT status FROM runs WHERE id=?", rid)
+    if r and r["status"] in ("läuft", "pausiert") and action in ("pause", "resume", "stop"):
+        if action == "resume":
+            CONTROL.pop(rid, None)
+        else:
+            CONTROL[rid] = action
+    return back(f"/runs/{rid}")
 
 
 # ---------------- import ----------------
@@ -484,16 +587,13 @@ async def import_upload(request: Request):
         return back("/import", err="Bitte Zielkonto und mindestens eine Datei wählen")
     base = "/".join(p.strip() for p in f.get("folder", "").split("/") if p.strip())
     names = ", ".join(picked + [x.filename for x in files])
-    r = RunLog(None, f"Import {names[:60]}", f"Import: {names[:80]} → {acc['name']}/{base}")
-    work = os.path.join(IMPORT_DIR, str(r.id))
     uploads = [os.path.join(SOURCE_DIR, n) for n in picked]  # used in place, never changed
+    up = os.path.join(UPLOAD_DIR, secrets.token_hex(8))
     for i, x in enumerate(files):  # own directory per file: same names must not overwrite each other
-        d = os.path.join(work, "up", str(i))
+        d = os.path.join(up, str(i))
         os.makedirs(d)
         path = os.path.join(d, os.path.basename(x.filename.replace("\\", "/")) or "upload")
         with open(path, "wb") as out:
             await asyncio.to_thread(shutil.copyfileobj, x.file, out, 1 << 20)
         uploads.append(path)
-    r.out(f"{len(uploads)} Datei(en), Ziel: {acc['name']} / {base or '(oberste Ebene)'}")
-    scheduler.add_job(run_import, args=[r, acc["id"], base, uploads, work])  # extracts to work/x<n>
-    return back(f"/runs/{r.id}")
+    return back(f"/runs/{start_import(acc, base, uploads, names)}")

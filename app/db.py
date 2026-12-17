@@ -10,7 +10,7 @@ RUNS = """CREATE TABLE IF NOT EXISTS runs (
     started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,
     copied INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, moved INTEGER DEFAULT 0,
     flags INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, log TEXT DEFAULT '',
-    done INTEGER DEFAULT 0, total INTEGER DEFAULT 0);"""
+    done INTEGER DEFAULT 0, total INTEGER DEFAULT 0, params TEXT);"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -57,6 +57,8 @@ def init():
                 ALTER TABLE runs RENAME TO runs_old; {RUNS}
                 INSERT INTO runs ({keep}) SELECT {keep} FROM runs_old; DROP TABLE runs_old;
                 CREATE INDEX IF NOT EXISTS runs_job ON runs(job_id, id); COMMIT; PRAGMA foreign_keys = ON;""")
+        elif "params" not in cols:
+            c.execute("ALTER TABLE runs ADD COLUMN params TEXT")  # import settings, for "Neu starten"
 
 
 def rows(sql, *args):
@@ -124,4 +126,4 @@ def state_save(job_id, state, folders):
 if __name__ == "__main__":
     # Watchtower pre-update hook (python -m app.db): exit 75 postpones the update while a run is active
     import sys
-    sys.exit(75 if one("SELECT 1 FROM runs WHERE status='läuft'") else 0)
+    sys.exit(75 if one("SELECT 1 FROM runs WHERE status IN ('läuft', 'pausiert')") else 0)

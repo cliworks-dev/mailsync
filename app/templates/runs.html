@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-{% if runs|selectattr('status', 'equalto', 'läuft')|list %}<meta http-equiv="refresh" content="5">{% endif %}
+{% if runs|selectattr('status', 'in', ['läuft', 'pausiert'])|list %}<meta http-equiv="refresh" content="5">{% endif %}
 <div class="title-row">
   <div><h1>Verlauf</h1><p class="subtitle">{% if job %}{{ runs[0].name if runs else 'Job' }} · <a href="/runs">Alle Jobs anzeigen</a>{% else %}Die letzten 200 Läufe aller Jobs.{% endif %}</p></div>
 </div>

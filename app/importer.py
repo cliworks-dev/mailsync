@@ -11,6 +11,7 @@ import os
 import plistlib
 import re
 import subprocess
+import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -244,10 +245,14 @@ def run(mb, account_id, base, uploads, work, log, progress=lambda done, total, c
 
     f = Folders(mb.list_folders())
     # logical names are in the server's encoding (modified UTF-7), like those from list_folders
-    base_parts = [encode_mutf7(p.replace(f.delim, "_")) for p in base.split("/") if p.strip()]
+    # macOS writes "ü" as "u" + "¨" (NFD); servers and other clients mostly use one character (NFC)
+    nfc = lambda s: unicodedata.normalize("NFC", s)
+    base_parts = [encode_mutf7(nfc(p.replace(f.delim, "_"))) for p in base.split("/") if p.strip()]
+    existing = {nfc(decode_mutf7(lg)): lg for lg in f.real}  # so an existing folder is found either way
     known = {}  # logical folder -> keys already there
     for parts, kind, path in items:
-        lg = "/".join(base_parts + [encode_mutf7(p.replace(f.delim, "_").replace("/", "_")) for p in parts]) or "INBOX"
+        lg = "/".join(base_parts + [encode_mutf7(nfc(p.replace(f.delim, "_").replace("/", "_"))) for p in parts]) or "INBOX"
+        lg = existing.get(nfc(decode_mutf7(lg)), lg)
         if lg not in known:
             if lg not in f.real:
                 name = f.name_for(lg, None, None)
