@@ -129,9 +129,13 @@ def _header_flags(raw):
 
 
 def _olm_addresses(e, tag):
-    return ", ".join(email.utils.formataddr((a.get("OPFContactEmailAddressName") or "",
-                                             a.get("OPFContactEmailAddressAddress") or ""))
-                     for a in e.findall(f"{tag}/emailAddress") if a.get("OPFContactEmailAddressAddress"))
+    out = []
+    for a in e.findall(f"{tag}/emailAddress"):
+        name, addr = a.get("OPFContactEmailAddressName") or "", (a.get("OPFContactEmailAddressAddress") or "").strip()
+        if addr:
+            # not formataddr: it rejects non-ASCII addresses (müller@…); the header parser encodes them
+            out.append(f'"{email.utils.quote(name)}" <{addr}>' if name and name != addr else addr)
+    return ", ".join(out)
 
 
 def _olm_message(e, z):
@@ -251,30 +255,35 @@ def run(mb, account_id, base, uploads, work, log, progress=lambda done, total, c
                 mb.create_folder(name)
                 f.real[lg] = name
             known[lg] = set(snapshot(mb, account_id, f, {lg}))
-        for raw, flags, deleted in messages(kind, path):
-            done += 1
-            if deleted:
-                continue
-            raw = re.sub(rb"\r?\n", b"\r\n", raw)  # IMAP sizes count CRLF; also keeps keys stable
-            key = message_key(raw.split(b"\r\n\r\n", 1)[0], str(len(raw)))
-            if key in known[lg]:
-                c["duplicates"] = c.get("duplicates", 0) + 1
-            else:
-                try:
-                    h = email.parser.BytesHeaderParser().parsebytes(raw)
+        try:  # an unreadable file (or OLM message) is one error, not the end of the import
+            for raw, flags, deleted in messages(kind, path):
+                done += 1
+                if deleted:
+                    continue
+                raw = re.sub(rb"\r?\n", b"\r\n", raw)  # IMAP sizes count CRLF; also keeps keys stable
+                key = message_key(raw.split(b"\r\n\r\n", 1)[0], str(len(raw)))
+                if key in known[lg]:
+                    c["duplicates"] = c.get("duplicates", 0) + 1
+                else:
                     try:
-                        date = email.utils.parsedate_to_datetime(h["Date"]) if h["Date"] else None
-                    except (TypeError, ValueError):
-                        date = None
-                    # no flag info (e.g. PST): an archive is read mail, not thousands of new ones
-                    mb.append(f.real[lg], raw, {r"\Seen"} if flags is None else flags, date)
-                    known[lg].add(key)
-                    c["copied"] += 1
-                except Exception as e:
-                    c["errors"] += 1
-                    if c["errors"] <= 20:
-                        log(f"FEHLER {decode_mutf7(f.real[lg])}: {e}")
-            progress(done, total, c)
+                        h = email.parser.BytesHeaderParser().parsebytes(raw)
+                        try:
+                            date = email.utils.parsedate_to_datetime(h["Date"]) if h["Date"] else None
+                        except (TypeError, ValueError):
+                            date = None
+                        # no flag info (e.g. PST): an archive is read mail, not thousands of new ones
+                        mb.append(f.real[lg], raw, {r"\Seen"} if flags is None else flags, date)
+                        known[lg].add(key)
+                        c["copied"] += 1
+                    except Exception as e:
+                        c["errors"] += 1
+                        if c["errors"] <= 20:
+                            log(f"FEHLER {decode_mutf7(f.real[lg])}: {e}")
+                progress(done, total, c)
+        except Exception as e:
+            c["errors"] += 1
+            if c["errors"] <= 20:
+                log(f"FEHLER beim Lesen von {path[1] if kind == 'olm' else os.path.basename(path)}: {e}")
     progress(total, total, c)
     for z in {path[0] for _, kind, path in items if kind == "olm"}:
         z.close()

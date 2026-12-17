@@ -372,13 +372,18 @@ def test_import_outlook_mac_olm():
             <OPFMessageCopyHTMLBody>&lt;b&gt;nur html&lt;/b&gt;</OPFMessageCopyHTMLBody>
             <OPFMessageGetIsRead>0</OPFMessageGetIsRead></email></emails>""")
         zf.writestr(acc + "Categories.xml", "<categories/>")
-        zf.writestr(acc + "com.microsoft.__Messages/Gelöschte Elemente/message_00000.xml", """<emails><email>
-            <OPFMessageCopyMessageID>olm3@example.com</OPFMessageCopyMessageID></email></emails>""")
+        zf.writestr(acc + "com.microsoft.__Messages/Gelöschte Elemente/message_00000.xml", f"""<emails><email>
+            <OPFMessageCopyMessageID>olm3@example.com</OPFMessageCopyMessageID>
+            <OPFMessageCopyToAddresses>{addr.format("müller@bücher.de", "Jürgen, M.")}</OPFMessageCopyToAddresses>
+            </email></emails>""")
+        zf.writestr(acc + "com.microsoft.__Messages/Inbox/message_00001.xml", "<emails><email>kaputt")
 
     job = new_job("migrate")
     b = FakeMailbox(["INBOX"])
     c = importer.run(b, job["account_b"], "Import", [olm], os.path.join(d, "w"), lambda m: None)
-    assert c["copied"] == 3 and c["errors"] == 0
+    assert c["copied"] == 3 and c["errors"] == 1  # the broken XML is one error, the rest goes on
+    to = email.message_from_bytes(next(iter(b.f["Import/Gel&APY-schte Elemente"].values()))[0], policy=email.policy.default)["To"]
+    assert to == '"Jürgen, M." <müller@bücher.de>' and to.addresses[0].display_name == "Jürgen, M."
     assert b.where("olm3@example.com") == {("Import/Gel&APY-schte Elemente", frozenset({r"\Seen"}))}  # IMAP UTF-7
     assert not os.path.exists(os.path.join(d, "w"))  # read in place, nothing extracted
     assert b.where("olm1@example.com") == {("Import/Inbox", frozenset({r"\Seen"}))}
@@ -392,7 +397,7 @@ def test_import_outlook_mac_olm():
     assert sub[1] == set() and b"nur html" in sub[0]
 
     c = importer.run(b, job["account_b"], "Import", [olm], os.path.join(d, "w2"), lambda m: None)
-    assert c["copied"] == 0 and c["duplicates"] == 3  # also the one without Message-ID
+    assert c["copied"] == 0 and c["errors"] == 1 and c["duplicates"] == 3  # also the one without Message-ID
 
 
 def test_runs_table_upgrade_keeps_history():
